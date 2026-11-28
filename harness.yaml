@@ -42,7 +42,8 @@ claude:
   enabled: true  # 2026-11-24 user: re-enabled after the Claude weekly reset
 
 copilot:
-  enabled: true
+  # Off 2026-11-28: the account has no Copilot plan right now (copilot_internal/user: no_access). Turn back on after renewing.
+  enabled: false
   # Copilot CLI rejects reasoning effort with model "auto" (harness report item 21).
   implementation_sequence:
     - {model: auto, auto_tier: balance}
