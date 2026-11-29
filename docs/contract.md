@@ -856,7 +856,7 @@ Measured on 2026-11-26 (local DB copy, `rematch:cached --concurrency 4 --cache-d
 **Stuck report (S54).** `npm run report:stuck` reads the history only (no network, no database). For each key, it uses the latest result per mode. It prints JSON:
 - counts of unresolved keys by reason and evidence;
 - age buckets (`<1d`, `1-7d`, `7-14d`, `14-30d`, `>30d`) from `first_seen` (the first `run_at` in history with a non-proposal result) and from `last_run`;
-- the number of runs each key stayed unresolved; Hebrew keys split by `has_translator` (an edition without a translator is most likely a Hebrew original with no foreign work, which is a correct `not_found`, not a miss);
+- the number of runs each key stayed unresolved; Hebrew keys split by `has_translator`: editions without a translator form their own group `no_translator_recorded`, which is never counted as fine or resolved (often a Hebrew original, but a missing field proves nothing);
 - the top N (`--top`, default 30) longest-stuck keys, with title and author when the history line carries them.
 
 **Incremental runs (S54).** `--incremental` selects, before `--offset` / `--limit`, only the works or editions of the mode whose latest history line:
