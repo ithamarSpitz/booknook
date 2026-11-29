@@ -31,5 +31,6 @@ Document S54 briefly. Spend few tokens.
   2. `bench:rematch`;
   3. dry run with `--out` (one shard at a time; `--resume` after a kill);
   4. `report:stuck`;
-  5. daily: `--incremental --in-use` (minutes); weekly or after a rule change: the full English pass.
+  5. daily: `--incremental --in-use` plus `--hebrew --incremental` (minutes); weekly and after any rule change: the full English pass plus `--hebrew`. Only the full pass gives the headline missed-rate range over all cached works; an `in_use` result is labeled and is never quoted as the total.
+  In `report:stuck`, `no_translator_recorded` is its own group, not fine.
   Also say where `runs/` lives (`--runs-dir` / `BOOKNOOK_RUNS_DIR`) and that it is not committed.

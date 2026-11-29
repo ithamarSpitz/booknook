@@ -31,6 +31,7 @@ Implement **Incremental runs (S54)** in `rematch:cached`, for English and `--heb
 - `--max-age-days <n>` (1 to 365, default 30) is only valid with `--incremental`.
 - Print the `incremental` stderr line.
 - `--incremental` with `--from` or `--apply` is a usage error.
+- With `--in-use`, the summary line and the `incremental` line carry `"population":"in_use"` (else `"all"`), so an in-use number is never read as the total.
 - Without the flag, behavior and output are unchanged.
 
 # Acceptance criteria
@@ -42,5 +43,5 @@ Implement **Incremental runs (S54)** in `rematch:cached`, for English and `--heb
    - one 40 days old;
    - one fresh and final.
    With `--incremental`, exactly the first four run, and the `why` counts are 1/1/1/1. With `--max-age-days 60`, the 40-day work is skipped. Without the flag, all 5 run.
-2. With `--in-use`, a fake `loadWorks` receives the in-use option and only in-use works run; `--in-use --hebrew` is rejected.
+2. With `--in-use`, a fake `loadWorks` receives the in-use option and only in-use works run, and the summary has `"population":"in_use"`; `--in-use --hebrew` is rejected.
 3. Existing tests pass, and all verification commands pass.

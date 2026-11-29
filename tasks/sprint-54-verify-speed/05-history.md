@@ -40,7 +40,7 @@ Implement **Matcher version (S54)**, **Run history (S54)**, **Timing classes (S5
    - `latestByKey(lines, mode)`.
    `rematch:cached` (English and `--hebrew` dry runs) and `measure:links` append a history line per final result, recheck results included (`rechecked: true`; the replaced first result is not written), and one `runs.jsonl` line at the end. A crash leaves the history lines already written. A `--from` / `--apply` run writes neither file.
 3. **English evidence:** carry the evidence class of the existing `decideMissedTranslation` result onto the English skip line as `"evidence"`. Reuse the classifier `measure-links.ts` uses (export it if needed; don't duplicate it). Don't add provider calls.
-4. **`scripts/report-stuck.ts`** plus the npm script `report:stuck` (`deno run --allow-read --allow-env`). It reads only `history.jsonl` and prints the contract's JSON (including the `has_translator` split for Hebrew keys), with `--top` and `--mode`. Ages are computed against an injectable `now`.
+4. **`scripts/report-stuck.ts`** plus the npm script `report:stuck` (`deno run --allow-read --allow-env`). It reads only `history.jsonl` and prints the contract's JSON (including the `has_translator` split for Hebrew keys: editions without a translator are their own group `no_translator_recorded`, which is never counted as fine or resolved, because a missing field doesn't prove the book is an original), with `--top` and `--mode`. Ages are computed against an injectable `now`.
 
 # Acceptance criteria
 
