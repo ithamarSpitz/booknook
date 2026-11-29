@@ -17,6 +17,7 @@ import { normalize, similarity } from "../supabase/functions/_shared/utils.ts";
 import { authorAgreesWithWork } from "./lib/rematch.ts";
 import { openProdDb } from "./lib/prod-db.ts";
 import { cachedFetch, type CacheStats } from "./lib/provider-cache.ts";
+import { statsSession } from "./lib/provider-stats.ts";
 import { throttledWikimediaFetch } from "./lib/provider-throttle.ts";
 
 export interface InUseWork {
@@ -720,14 +721,15 @@ export async function main(
     return 2;
   }
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = throttledWikimediaFetch(originalFetch);
   const cacheStats: CacheStats = { hits: 0, misses: 0, stored: 0 };
-  if (requested.cacheDir) {
-    globalThis.fetch = cachedFetch(globalThis.fetch, {
-      dir: requested.cacheDir,
-      stats: cacheStats,
-    });
-  }
+  const session = statsSession();
+  const cacheDir = requested.cacheDir;
+  globalThis.fetch = session.wrap(
+    throttledWikimediaFetch(originalFetch),
+    cacheDir
+      ? (inner) => cachedFetch(inner, { dir: cacheDir, stats: cacheStats })
+      : undefined,
+  );
   let sql: Sql | null = null;
   try {
     sql = await deps.openProdDb({ readOnly: true });
@@ -928,6 +930,7 @@ export async function main(
     if (requested.cacheDir) {
       console.error(JSON.stringify({ cache: cacheStats }));
     }
+    console.error(session.line());
   }
 }
 
