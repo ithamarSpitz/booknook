@@ -62,6 +62,7 @@ import {
   throttledProviderFetch,
 } from "./lib/provider-throttle.ts";
 import { cachedFetch, type CacheStats } from "./lib/provider-cache.ts";
+import { type StatsSession, statsSession } from "./lib/provider-stats.ts";
 import { nliEnglishMismatch } from "./lib/nli-english-mismatch.ts";
 import { decideMissedTranslation } from "./measure-links.ts";
 import { serviceCatalogDb } from "./recheck-links.ts";
@@ -715,18 +716,26 @@ async function runFromFile(
 export async function main(
   args: string[] = Deno.args,
   overrides: Partial<RunDeps> = {},
+  observe: { session?: StatsSession; cacheStats?: CacheStats } = {},
 ): Promise<number> {
   const cacheIndex = args.indexOf("--cache-dir");
   const cacheDir = cacheIndex >= 0 ? args[cacheIndex + 1] : undefined;
-  if (!cacheDir) return await mainInner(args, overrides);
-  const stats: CacheStats = { hits: 0, misses: 0, stored: 0 };
+  const stats: CacheStats = observe.cacheStats ??
+    { hits: 0, misses: 0, stored: 0 };
+  const session = observe.session ?? statsSession();
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = cachedFetch(originalFetch, { dir: cacheDir, stats });
+  globalThis.fetch = session.wrap(
+    originalFetch,
+    cacheDir
+      ? (inner) => cachedFetch(inner, { dir: cacheDir, stats })
+      : undefined,
+  );
   try {
     return await mainInner(args, overrides);
   } finally {
     globalThis.fetch = originalFetch;
-    console.error(JSON.stringify({ cache: stats }));
+    if (cacheDir) console.error(JSON.stringify({ cache: stats }));
+    console.error(session.line());
   }
 }
 
@@ -1738,14 +1747,21 @@ async function mainInner(
   }
 }
 
-if (import.meta.main) {
-  // hardcover.ts and the Wikimedia helpers call global fetch; throttle it here
-  // only, so edge functions keep their speed.
+/**
+ * CLI-only provider policy: throttle global fetch and set the retry policy.
+ * hardcover.ts and the Wikimedia helpers call global fetch; throttle it here
+ * only, so edge functions keep their speed. bench-rematch.ts calls this too.
+ */
+export function applyCliProviderPolicy(): void {
   globalThis.fetch = throttledProviderFetch(globalThis.fetch);
+  const policy = { timeoutMs: 25000, pauseMs: 1000 };
+  setProviderRetry(policy);
+  setSimaniaRetry(policy);
+}
+
+if (import.meta.main) {
+  applyCliProviderPolicy();
   try {
-    const policy = { timeoutMs: 25000, pauseMs: 1000 };
-    setProviderRetry(policy);
-    setSimaniaRetry(policy);
     Deno.exit(await main());
   } catch (error) {
     console.error(

@@ -1,0 +1,161 @@
+// Bench (S54): run the English dry run twice in-process with one cache.
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  applyCliProviderPolicy,
+  main as rematchMain,
+} from "./rematch-cached.ts";
+import type { RunDeps } from "./rematch-cached.ts";
+import { newProviderStats, statsSession } from "./lib/provider-stats.ts";
+import type { ProviderStats } from "./lib/provider-stats.ts";
+import type { CacheStats } from "./lib/provider-cache.ts";
+
+const USAGE =
+  "Usage: bench-rematch.ts [--limit <positive integer>] [--concurrency <1-4>] [--cache-dir <dir>] (--apply and --from are not allowed)";
+
+type RematchMain = (
+  args: string[],
+  overrides?: Partial<RunDeps>,
+  observe?: {
+    session?: ReturnType<typeof statsSession>;
+    cacheStats?: CacheStats;
+  },
+) => Promise<number>;
+
+export interface BenchOptions {
+  rematch?: RematchMain;
+  overrides?: Partial<RunDeps>;
+  log?: (message: string) => void;
+  error?: (message: string) => void;
+  now?: () => number;
+}
+
+function parse(args: string[]) {
+  const out = { limit: 50, concurrency: 4, cacheDir: "" };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    const value = args[i + 1];
+    if (arg === "--limit" && value && /^[1-9]\d*$/.test(value)) {
+      out.limit = Number(value);
+    } else if (arg === "--concurrency" && value && /^[1-4]$/.test(value)) {
+      out.concurrency = Number(value);
+    } else if (arg === "--cache-dir" && value) out.cacheDir = value;
+    else return null;
+    i++;
+  }
+  return out;
+}
+
+/** Result per work id; null for a timing class or a line without an id. */
+function resultsById(lines: string[]): Map<string, string | null> {
+  const map = new Map<string, string | null>();
+  for (const line of lines) {
+    let row: Record<string, unknown>;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const id = row.work_id ?? row.hardcover_id;
+    if (id === undefined || id === null) continue;
+    map.set(
+      String(id),
+      row.skipped === "provider_failure" ? null : line,
+    );
+  }
+  return map;
+}
+
+export async function main(
+  args: string[] = Deno.args,
+  options: BenchOptions = {},
+): Promise<number> {
+  const log = options.log ?? console.log;
+  const error = options.error ?? console.error;
+  const now = options.now ?? Date.now;
+  const rematch = options.rematch ?? rematchMain;
+  const parsed = parse(args);
+  if (!parsed) {
+    error(USAGE);
+    return 2;
+  }
+  const cacheDir = parsed.cacheDir || join(tmpdir(), "booknook-bench-cache");
+  const runArgs = [
+    "--limit",
+    String(parsed.limit),
+    "--concurrency",
+    String(parsed.concurrency),
+    "--cache-dir",
+    cacheDir,
+  ];
+  const runs: {
+    wall_s: number;
+    exit: number;
+    providers: ProviderStats;
+    cache: CacheStats;
+  }[] = [];
+  const outputs: string[][] = [];
+  for (let n = 0; n < 2; n++) {
+    const lines: string[] = [];
+    const providers = newProviderStats();
+    const session = statsSession(providers, now);
+    const cache: CacheStats = { hits: 0, misses: 0, stored: 0 };
+    const started = now();
+    // The Hardcover quota check is never cached, so it is a network call by
+    // design. Run 2 stubs it so that `network_in_run2` counts only provider
+    // lookups that the cache should have answered.
+    const quotaStubs: Partial<RunDeps> = n === 1
+      ? {
+        checkHardcoverBudget: () => Promise.resolve(true),
+        hardcoverDailyRemaining: () => Promise.resolve(null),
+      }
+      : {};
+    const exit = await rematch(runArgs, {
+      ...options.overrides,
+      ...quotaStubs,
+      log: (message: string) => lines.push(message),
+    }, { session, cacheStats: cache });
+    session.line(); // folds cache_hits into providers
+    runs.push({
+      wall_s: Math.round((now() - started) / 100) / 10,
+      exit,
+      providers,
+      cache,
+    });
+    outputs.push(lines);
+  }
+  const first = resultsById(outputs[0]);
+  const second = resultsById(outputs[1]);
+  const differing: string[] = [];
+  let compared = 0;
+  for (const id of new Set([...first.keys(), ...second.keys()])) {
+    const a = first.get(id);
+    const b = second.get(id);
+    if (a === null || b === null) continue;
+    compared++;
+    if (a !== b) differing.push(id);
+  }
+  const network = Object.values(runs[1].providers).reduce(
+    (sum, g) => sum + g.requests,
+    0,
+  );
+  log(JSON.stringify({
+    runs,
+    compared,
+    differing,
+    network_in_run2: network,
+  }));
+  // A run that fails or stops early (exit 2/3/4) or a bench that compares
+  // nothing is not a pass.
+  const failedRun = runs.some((r) => r.exit !== 0);
+  return differing.length > 0 || network > 0 || failedRun || compared === 0
+    ? 1
+    : 0;
+}
+
+if (import.meta.main) {
+  // Same throttle and retry policy as the rematch:cached CLI, so run 1 talks
+  // to the providers exactly as rematch:cached does.
+  applyCliProviderPolicy();
+  Deno.exit(await main());
+}
