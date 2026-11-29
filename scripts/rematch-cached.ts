@@ -65,6 +65,12 @@ import { cachedFetch, type CacheStats } from "./lib/provider-cache.ts";
 import { type StatsSession, statsSession } from "./lib/provider-stats.ts";
 import { nliEnglishMismatch } from "./lib/nli-english-mismatch.ts";
 import { decideMissedTranslation } from "./measure-links.ts";
+import {
+  newRunId,
+  openRunOut,
+  readResume,
+  type ResumeState,
+} from "./lib/run-out.ts";
 import { serviceCatalogDb } from "./recheck-links.ts";
 import {
   applyRepair,
@@ -73,7 +79,7 @@ import {
 } from "./repair-links.ts";
 
 const USAGE =
-  "Usage: rematch:cached [--apply] [--hebrew] [--explain] [--hardcover-id <id>] [--offset <n>] [--limit <n>] [--from <path>] [--cache-dir <dir>] [--min-hardcover <n>] [--force-hardcover] [--concurrency <1-4>] [--work-timeout <30-3600>]";
+  "Usage: rematch:cached [--apply] [--hebrew] [--explain] [--hardcover-id <id>] [--offset <n>] [--limit <n>] [--from <path>] [--cache-dir <dir>] [--min-hardcover <n>] [--force-hardcover] [--concurrency <1-4>] [--work-timeout <30-3600>] [--out <file>] [--resume <file>]";
 
 const BUDGET_CHECK_EVERY = 50;
 const PROGRESS_EVERY = 25;
@@ -349,6 +355,8 @@ interface CliOptions {
   cacheDir: string | null;
   concurrency: number;
   workTimeout: number;
+  out: string | null;
+  resume: string | null;
 }
 
 function parseArgs(args: string[]): CliOptions | null {
@@ -365,6 +373,8 @@ function parseArgs(args: string[]): CliOptions | null {
     cacheDir: null,
     concurrency: 1,
     workTimeout: 600,
+    out: null,
+    resume: null,
   };
   let usedOthers = false;
   let usedConcurrency = false;
@@ -391,6 +401,11 @@ function parseArgs(args: string[]): CliOptions | null {
       const value = args[++i];
       if (value === undefined || value === "") return null;
       options.cacheDir = value;
+    } else if (arg === "--out" || arg === "--resume") {
+      const value = args[++i];
+      if (value === undefined || value === "") return null;
+      if (arg === "--out") options.out = value;
+      else options.resume = value;
     } else if (arg === "--from") {
       const value = args[++i];
       if (value === undefined || value === "") return null;
@@ -417,6 +432,14 @@ function parseArgs(args: string[]): CliOptions | null {
   if (
     usedConcurrency &&
     (options.hebrew || options.from !== null || options.hardcoverId !== null)
+  ) return null;
+  if (options.resume !== null && options.apply) return null;
+  if (
+    (options.out !== null || options.resume !== null) && options.from !== null
+  ) return null;
+  if (
+    options.out !== null && options.resume !== null &&
+    options.out !== options.resume
   ) return null;
   if (options.explain && !options.hebrew) return null;
   if (
@@ -759,8 +782,28 @@ async function mainInner(
   });
   if (!budgetOkay) return 4;
 
+  const mode = options.hebrew ? "rematch-hebrew" : "rematch-english";
+  let resumeState: ResumeState | null = null;
+  if (options.resume !== null) {
+    try {
+      resumeState = readResume(options.resume);
+    } catch {
+      deps.error(USAGE);
+      return 2;
+    }
+    if (resumeState.mode !== "" && resumeState.mode !== mode) {
+      deps.error(`${USAGE}\n--resume file is mode ${resumeState.mode}`);
+      return 2;
+    }
+  }
+  const finalIndices = resumeState?.finalIndices ?? new Set<number>();
+  const outPath = options.resume ?? options.out;
+
   deps.loadOperatorEnv();
   const sql = await deps.openProdDb({ readOnly: !options.apply });
+  const runOut = outPath !== null
+    ? openRunOut(outPath, { runId: resumeState?.run_id ?? newRunId(), mode })
+    : null;
   try {
     if (options.from !== null) return await runFromFile(deps, sql, options);
     if (options.hebrew) {
@@ -817,7 +860,6 @@ async function mainInner(
       let processed = 0;
       let proposals = 0;
       let rechecked = 0;
-      let lines: string[] = [];
       const outputs: { lines: string[]; held: boolean }[] = [];
       let printed = 0;
       const flushOutputs = () => {
@@ -918,7 +960,9 @@ async function mainInner(
 
       // Deliberately sequential: one provider request at a time.
       // A timed-out edition's late results are discarded with its tally.
-      const runEdition = async (edition: EditionRow): Promise<boolean> => {
+      const runEdition = async (
+        edition: EditionRow,
+      ): Promise<{ failed: boolean; lines: string[] }> => {
         // The attempt keeps its own tally; on timeout it is abandoned (late
         // writes land there) and a separate result is built.
         const attempt: Tally = { lines: [], skipped: {}, proposals: 0 };
@@ -932,19 +976,29 @@ async function mainInner(
           tally = { lines: [], skipped: {}, proposals: 0 };
           makeSkip(tally)(edition, "provider_failure", [outcome.deadline]);
         }
-        lines = tally.lines;
         for (const [reason, n] of Object.entries(tally.skipped)) {
           skipped[reason] = (skipped[reason] ?? 0) + n;
         }
         proposals += tally.proposals;
-        return typeof outcome === "object" ? true : outcome;
+        return {
+          failed: typeof outcome === "object" ? true : outcome,
+          lines: tally.lines,
+        };
       };
       const failedEditions: number[] = [];
-      for (const edition of editions) {
+      let resumed = 0;
+      for (let index = 0; index < editions.length; index++) {
+        const edition = editions[index];
+        if (finalIndices.has(index)) {
+          resumed++;
+          outputs.push({ lines: [], held: false });
+          continue;
+        }
         processed++;
-        const failedEdition = await runEdition(edition);
+        const { failed: failedEdition, lines } = await runEdition(edition);
+        runOut?.write(index, lines);
         outputs.push({ lines, held: failedEdition });
-        if (failedEdition) failedEditions.push(outputs.length - 1);
+        if (failedEdition) failedEditions.push(index);
         flushOutputs();
 
         if (processed % BUDGET_CHECK_EVERY === 0) {
@@ -966,14 +1020,15 @@ async function mainInner(
         }
       }
 
-      // One more attempt for each provider failure, one at a time.
-      for (const index of failedEditions) {
+      // One more attempt for each provider failure, with the worker pool.
+      await runPool(options.concurrency, failedEditions, async (index) => {
         rechecked++;
         skipped.provider_failure--;
         if (skipped.provider_failure === 0) delete skipped.provider_failure;
-        await runEdition(editions[index]);
-        outputs[index] = { lines, held: false };
-      }
+        const again = await runEdition(editions[index]);
+        runOut?.write(index, again.lines, true);
+        outputs[index] = { lines: again.lines, held: false };
+      });
       for (const output of outputs) output.held = false;
       flushOutputs();
 
@@ -983,6 +1038,7 @@ async function mainInner(
         linked: 0,
         skipped,
         ...(rechecked > 0 ? { rechecked } : {}),
+        ...(resumeState ? { resumed } : {}),
       }));
       return 0;
     }
@@ -1669,13 +1725,21 @@ async function mainInner(
         // A started-but-unfinished gap stops the loop; later ones wait.
       }
     };
+    let resumed = 0;
     const worker = async () => {
       while (!stop && nextWork < works.length) {
         const index = nextWork++;
+        if (finalIndices.has(index)) {
+          resumed++;
+          buffers[index] = [];
+          flush();
+          continue;
+        }
         processed++;
         const lines: string[] = [];
         try {
           if (await runWork(works[index], lines)) held.add(index);
+          runOut?.write(index, lines);
         } finally {
           buffers[index] = lines;
           flush();
@@ -1711,14 +1775,27 @@ async function mainInner(
     const rejected = results.find((r) => r.status === "rejected");
     let rechecked = 0;
     if (stopInfo === null && !rejected) {
-      // One more attempt for each provider failure, one at a time.
-      for (const index of [...held].sort((a, b) => a - b)) {
-        rechecked++;
-        skipped.provider_failure--;
-        if (skipped.provider_failure === 0) delete skipped.provider_failure;
-        const lines: string[] = [];
-        await runWork(works[index], lines);
-        buffers[index] = lines;
+      // One more attempt for each provider failure, with the worker pool.
+      try {
+        await runPool(
+          options.concurrency,
+          [...held].sort((a, b) => a - b),
+          async (index) => {
+            rechecked++;
+            skipped.provider_failure--;
+            if (skipped.provider_failure === 0) {
+              delete skipped.provider_failure;
+            }
+            const lines: string[] = [];
+            await runWork(works[index], lines);
+            runOut?.write(index, lines, true);
+            buffers[index] = lines;
+          },
+        );
+      } catch (error) {
+        held.clear();
+        flush();
+        throw error;
       }
     }
     held.clear();
@@ -1740,11 +1817,29 @@ async function mainInner(
       linked,
       skipped,
       ...(rechecked > 0 ? { rechecked } : {}),
+      ...(resumeState ? { resumed } : {}),
     }));
     return failed ? 1 : 0;
   } finally {
+    runOut?.close();
     await sql.end();
   }
+}
+
+/** Runs `fn` over `items` with up to `size` at once. */
+async function runPool<T>(
+  size: number,
+  items: T[],
+  fn: (item: T) => Promise<void>,
+): Promise<void> {
+  let next = 0;
+  const results = await Promise.allSettled(
+    Array.from({ length: Math.min(size, items.length) }, async () => {
+      while (next < items.length) await fn(items[next++]);
+    }),
+  );
+  const rejected = results.find((r) => r.status === "rejected");
+  if (rejected) throw (rejected as PromiseRejectedResult).reason;
 }
 
 /**
