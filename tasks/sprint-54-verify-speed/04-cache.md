@@ -53,3 +53,15 @@ Implement **Response cache v2 (S54)** and the runs-directory part of **Run histo
    - the existing cases still pass.
 2. `run-dirs.test.ts` covers the flag > env > default order, `--no-cache`, and a Windows-style `file:///C:/x/scripts/lib/run-dirs.ts` URL giving a `C:` root.
 3. Existing tests pass, and all verification commands pass.
+
+# Required design (after review failures in attempts 1-3)
+
+Unknown means don't cache. Body checks are an allowlist, never a denylist: store only when the body positively matches its provider's shape, otherwise count it as `rejected`.
+- Simania: the framing may be SSE (the repo's own client accepts it), but the content is checked strictly: check EVERY SSE `data:` line when present (each frame must pass; one error frame rejects the whole body) (same rule as `parseMcp` in `supabase/functions/_shared/simania.ts`), else the raw body. It must parse as JSON-RPC with a `result` object, no `error`, `result.isError !== true`. If `result.content[].text` parses as JSON with an `error` field, reject.
+- Wikidata: JSON with no `error`, and one of: `results.bindings` is an array (SPARQL), an `entities` object (wbgetentities), or a `search` array (wbsearchentities). Anything else is rejected.
+- Hardcover: JSON object with a `data` object and no `errors` or `error`.
+- NLI: text containing `searchRetrieveResponse` (any namespace prefix) and no `diagnostics` element (any prefix, e.g. `<zs:diagnostics`).
+- Wiktionary: 404, or a 200 JSON object.
+Tests: one malformed 200 per provider (HTML page, `{"foo":1}`, no `result`, no `data`, non-SRU XML) is rejected; an SSE Simania error is rejected; an SSE stream with a valid frame followed by an error frame is rejected; a prefixed NLI diagnostics is rejected; each valid shape is stored.
+- Budget query test: respond with a valid Hardcover body (e.g. `{"data":{"me":[{"id":1}]}}`) and assert `stored === 0`, `rejected === 0`, 2 network calls; a control with a non-budget query and the same body must be stored.
+- Empty detection uses the same unwrapping as the shape check: Simania looks at the inner `result.content[].text` JSON (empty array, `null`, or no items → empty); NLI `numberOfRecords` 0 (any prefix) → empty; Hardcover: every top-level `data` field null or an empty array → empty; Wikidata: empty `search`, empty `results.bindings`, or no entities → empty. Test one empty case per provider (7-day expiry) and one non-empty (30-day).
