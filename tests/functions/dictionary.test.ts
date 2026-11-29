@@ -105,3 +105,26 @@ Deno.test("wiktionaryGlosses retries a server error then throws ProviderError", 
   );
   assertEquals(calls, 2);
 });
+
+Deno.test("form-of glosses resolve to the lemma and grammar words cover nothing", async () => {
+  const calls: string[] = [];
+  const fake = (word: string) => {
+    calls.push(word);
+    return Promise.resolve(
+      ({ א: ["plural indefinite form of ב"], ב: ["eye"] } as Record<
+        string,
+        string[]
+      >)[word] ?? [],
+    );
+  };
+  assertEquals(await dictionaryScore("א", "Eye", fake), 1);
+  assertEquals(await dictionaryScore("א", "Plural", fake), 0);
+  assertEquals(await dictionaryScore("א", "Indefinite", fake), 0);
+  assertEquals(calls.filter((w) => w === "ב").length, 1);
+});
+
+Deno.test("form-of glosses naming a non-Hebrew lemma are dropped", async () => {
+  const fake = glosses({ א: ["defective spelling of colour"] });
+  assertEquals(await dictionaryScore("א", "Colour", fake), 0);
+  assertEquals(await dictionaryScore("א", "Spelling", fake), 0);
+});

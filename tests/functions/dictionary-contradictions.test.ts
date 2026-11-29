@@ -77,3 +77,17 @@ Deno.test("dictionary rejects two qualifying candidates with the same score", as
     null,
   );
 });
+
+Deno.test("dictionary grammar notes are not contradictions", async () => {
+  const glosses = glossesFor({
+    ירוק: ["masculine singular form of x"],
+    מאדים: ["Mars"],
+  });
+  const verdict = await dictionaryVerdict("מאדים ירוק", "Red Mars", glosses);
+  assertEquals(verdict.contradicted, 0);
+  const noted = glossesFor({ מאדים: ["Mars (planet)"], ירוק: ["plural form"] });
+  assertEquals(
+    (await dictionaryVerdict("מאדים ירוק", "Plural Mars", noted)).hebrew,
+    0.5,
+  );
+});
