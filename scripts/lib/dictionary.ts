@@ -25,6 +25,21 @@ const HEBREW_STOP_WORDS = new Set([
   "כי",
   "או",
 ]);
+export const GRAMMAR_WORDS = [
+  "plural",
+  "singular",
+  "form",
+  "spelling",
+  "defective",
+  "indefinite",
+  "definite",
+  "construct",
+  "masculine",
+  "feminine",
+];
+const GRAMMAR_RE = new RegExp(`\\b(?:${GRAMMAR_WORDS.join("|")})\\b`, "g");
+const FORM_OF_RE =
+  /^(?:[a-z-]+ )*(?:form|spelling|state|plural|singular|participle|infinitive|inflection) of (.+)$/;
 const glossCaches = new WeakMap<Glosses, Map<string, Promise<string[]>>>();
 
 export function wordForms(word: string): string[] {
@@ -81,13 +96,41 @@ function englishContentWords(title: string): string[] {
     .filter((word) => !STOP_WORDS.has(word));
 }
 
+function cleanGloss(gloss: string): string {
+  return gloss.replace(/\([^)]*\)/g, " ").replace(GRAMMAR_RE, " ")
+    .replace(/\s+/g, " ").trim();
+}
+
+function normalGloss(gloss: string): string {
+  return gloss.toLowerCase().replace(/<[^>]*>/g, "").trim();
+}
+
 async function firstGlosses(
   word: string,
   glosses: Glosses,
 ): Promise<string[]> {
   for (const form of wordForms(word)) {
     const answer = await cachedGlosses(glosses, form);
-    if (answer.length > 0) return answer;
+    if (answer.length === 0) continue;
+    const out: string[] = [];
+    for (const raw of answer) {
+      const gloss = normalGloss(raw);
+      const target = FORM_OF_RE.exec(gloss)?.[1].replace(/\([^)]*\)/g, "")
+        .trim();
+      if (target === undefined) {
+        out.push(cleanGloss(gloss));
+        continue;
+      }
+      const lemma = /^[\u0590-\u05ff]/.test(target)
+        ? target.match(/[\u0590-\u05ff]+/)?.[0]
+        : undefined;
+      if (!lemma) continue;
+      for (const lemmaRaw of await cachedGlosses(glosses, lemma)) {
+        const lemmaGloss = normalGloss(lemmaRaw);
+        if (!FORM_OF_RE.test(lemmaGloss)) out.push(cleanGloss(lemmaGloss));
+      }
+    }
+    return out.filter(Boolean);
   }
   return [];
 }
