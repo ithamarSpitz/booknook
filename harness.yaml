@@ -40,6 +40,10 @@ agy:
 
 claude:
   enabled: true  # 2026-11-24 user: re-enabled after the Claude weekly reset
+  # 2026-11-29 S54: Claude 5-hour cap 85% (default 60% whenever agy has quota, which moved the hard rematch tasks to agy). Matches the operator's hold-at-85% rule.
+  reserve:
+    min_percent: 85
+    max_percent: 90
 
 copilot:
   # Off 2026-11-28: the account has no Copilot plan right now (copilot_internal/user: no_access). Turn back on after renewing.
