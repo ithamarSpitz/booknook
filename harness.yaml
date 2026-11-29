@@ -62,7 +62,8 @@ providers:
     - cursor
 
 codex:
-  enabled: true
+  # Off 2026-11-29 on the Linux VM: its bwrap sandbox cannot create a user namespace (kernel.apparmor_restrict_unprivileged_userns=1), so every write fails. Turn back on where the sandbox works.
+  enabled: false
   command: codex
   reasoning_effort: high
   sandbox: workspace-write
