@@ -1835,3 +1835,46 @@ sprints:
         stage: 4
         depends_on:
         - S51-T3
+  S54-verify-speed:
+    name: verification speed - provider stats, bench, streaming/resume, cache v2, run history, stuck report, incremental, dictionary glosses
+    tasks:
+      S54-T1:
+        file: tasks/sprint-54-verify-speed/01-contract.md
+        stage: 1
+        depends_on: []
+      S54-T2:
+        file: tasks/sprint-54-verify-speed/02-stats-bench.md
+        stage: 2
+        depends_on:
+        - S54-T1
+      S54-T7:
+        file: tasks/sprint-54-verify-speed/07-dictionary.md
+        stage: 2
+        depends_on:
+        - S54-T1
+      S54-T3:
+        file: tasks/sprint-54-verify-speed/03-streaming.md
+        stage: 3
+        depends_on:
+        - S54-T2
+      S54-T4:
+        file: tasks/sprint-54-verify-speed/04-cache.md
+        stage: 4
+        depends_on:
+        - S54-T3
+      S54-T5:
+        file: tasks/sprint-54-verify-speed/05-history.md
+        stage: 5
+        depends_on:
+        - S54-T4
+      S54-T6:
+        file: tasks/sprint-54-verify-speed/06-incremental.md
+        stage: 6
+        depends_on:
+        - S54-T5
+      S54-T8:
+        file: tasks/sprint-54-verify-speed/08-docs.md
+        stage: 7
+        depends_on:
+        - S54-T6
+        - S54-T7
