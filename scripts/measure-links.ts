@@ -19,6 +19,7 @@ import { openProdDb } from "./lib/prod-db.ts";
 import { cachedFetch, type CacheStats } from "./lib/provider-cache.ts";
 import { statsSession } from "./lib/provider-stats.ts";
 import { throttledWikimediaFetch } from "./lib/provider-throttle.ts";
+import { newRunId, openRunOut, readResume } from "./lib/run-out.ts";
 
 export interface InUseWork {
   id: string;
@@ -656,6 +657,8 @@ interface MeasureArgs {
   all: boolean;
   sample: number | undefined;
   cacheDir: string | undefined;
+  out: string | undefined;
+  resume: string | undefined;
 }
 
 function parseArgs(args: string[]): MeasureArgs | null {
@@ -664,6 +667,8 @@ function parseArgs(args: string[]): MeasureArgs | null {
   let all = false;
   let sample: number | undefined;
   let cacheDir: string | undefined;
+  let out: string | undefined;
+  let resume: string | undefined;
   for (let index = 0; index < args.length; index++) {
     if (args[index] === "--hebrew" && !hebrew) {
       hebrew = true;
@@ -685,6 +690,20 @@ function parseArgs(args: string[]): MeasureArgs | null {
       cacheDir = args[++index];
       continue;
     }
+    if (
+      (args[index] === "--out" || args[index] === "--resume") &&
+      (args[index + 1] ?? "") !== ""
+    ) {
+      if (args[index] === "--out" && out === undefined) {
+        out = args[++index];
+        continue;
+      }
+      if (args[index] === "--resume" && resume === undefined) {
+        resume = args[++index];
+        continue;
+      }
+      return null;
+    }
     if (args[index] === "--all" && !all) {
       all = true;
       continue;
@@ -701,7 +720,12 @@ function parseArgs(args: string[]): MeasureArgs | null {
     return null;
   }
   if (sample !== undefined && !all) return null;
-  return { wrong, hebrew, all, sample, cacheDir };
+  if (out !== undefined && resume !== undefined && out !== resume) return null;
+  // Streaming and resume cover the work classification only.
+  if ((out !== undefined || resume !== undefined) && (hebrew || wrong)) {
+    return null;
+  }
+  return { wrong, hebrew, all, sample, cacheDir, out, resume };
 }
 
 export async function main(
@@ -716,10 +740,30 @@ export async function main(
   const deps = { ...runDefaults, ...suppliedOverrides };
   if (requested === null) {
     deps.error(
-      "Usage: measure-links.ts [--all [--sample <positive integer>]] [--hebrew] [--wrong <positive integer>] [--cache-dir <dir>]",
+      "Usage: measure-links.ts [--all [--sample <positive integer>]] [--hebrew] [--wrong <positive integer>] [--cache-dir <dir>] [--out <file> | --resume <file>]",
     );
     return 2;
   }
+  const mode = requested.all ? "measure-links-all" : "measure-links";
+  let finalIndices = new Set<number>();
+  let resumeRunId: string | undefined;
+  if (requested.resume !== undefined) {
+    try {
+      const state = readResume(requested.resume);
+      if (state.mode !== "" && state.mode !== mode) throw new Error("mode");
+      finalIndices = state.finalIndices;
+      resumeRunId = state.run_id;
+    } catch {
+      deps.error(
+        "Usage: --resume needs an earlier --out file of the same mode",
+      );
+      return 2;
+    }
+  }
+  const outPath = requested.resume ?? requested.out;
+  const runOut = outPath !== undefined
+    ? openRunOut(outPath, { runId: resumeRunId ?? newRunId(), mode })
+    : null;
   const originalFetch = globalThis.fetch;
   const cacheStats: CacheStats = { hits: 0, misses: 0, stored: 0 };
   const session = statsSession();
@@ -745,21 +789,41 @@ export async function main(
       editionWork: (id) => deps.loadEditionWork(sql!, id),
       ...deps.providers,
     };
-    const results: UnlinkedWorkDecision[] = [];
+    const results: (UnlinkedWorkDecision | undefined)[] = [];
+    const workLine = (index: number, decision: UnlinkedWorkDecision) => [
+      JSON.stringify({
+        title: checkedUnlinked[index].original_title,
+        class: decision.class,
+      }),
+    ];
+    let resumed = 0;
     // Deliberately sequential: providers and the Wikimedia throttle get one work at a time.
-    for (const work of checkedUnlinked) {
-      results.push(await classifyUnlinkedWork(work, linked, providers));
-    }
-    // End-of-run recheck: failed works run once more, one at a time.
-    let rechecked = 0;
-    for (let index = 0; index < results.length; index++) {
-      if (results[index].class !== "failed") continue;
-      rechecked++;
-      results[index] = await classifyUnlinkedWork(
+    for (let index = 0; index < checkedUnlinked.length; index++) {
+      if (finalIndices.has(index)) {
+        resumed++;
+        results.push(undefined);
+        continue;
+      }
+      const decision = await classifyUnlinkedWork(
         checkedUnlinked[index],
         linked,
         providers,
       );
+      results.push(decision);
+      runOut?.write(index, workLine(index, decision));
+    }
+    // End-of-run recheck: failed works run once more, one at a time.
+    let rechecked = 0;
+    for (let index = 0; index < results.length; index++) {
+      if (results[index]?.class !== "failed") continue;
+      rechecked++;
+      const decision = await classifyUnlinkedWork(
+        checkedUnlinked[index],
+        linked,
+        providers,
+      );
+      results[index] = decision;
+      runOut?.write(index, workLine(index, decision), true);
     }
     const classCounts: Record<UnlinkedWorkClass, number> = {
       missed: 0,
@@ -779,6 +843,7 @@ export async function main(
     const linkedOtherTitles: string[] = [];
     const hebrewLabelTitles: string[] = [];
     results.forEach((decision, index) => {
+      if (!decision) return;
       const title = checkedUnlinked[index].original_title;
       classCounts[decision.class]++;
       if (decision.class === "missed") missedTitles.push(title);
@@ -848,7 +913,8 @@ export async function main(
         linked_editions: linkedEditions,
       };
     }
-    const sampled = checkedUnlinked.length;
+    // Only this invocation's works count.
+    const sampled = checkedUnlinked.length - resumed;
     const scaled = (count: number) =>
       requested.sample !== undefined && sampled
         ? Math.round(count * unlinked.length / sampled)
@@ -896,6 +962,7 @@ export async function main(
       duplicate_titles: duplicateTitles,
       linked_other_titles: linkedOtherTitles,
       rechecked,
+      ...(requested.resume !== undefined ? { resumed } : {}),
     };
     const measurement = requested.all
       ? (() => {
@@ -925,6 +992,7 @@ export async function main(
     }));
     return 0;
   } finally {
+    runOut?.close();
     await sql?.end();
     globalThis.fetch = originalFetch;
     if (requested.cacheDir) {
