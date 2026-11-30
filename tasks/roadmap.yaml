@@ -1899,3 +1899,13 @@ sprints:
         depends_on:
         - S54-T10
         - S54-T11
+      S54-T13:
+        file: tasks/sprint-54-verify-speed/13-hang-guard.md
+        stage: 11
+        depends_on:
+        - S54-T12
+      S54-T14:
+        file: tasks/sprint-54-verify-speed/14-db-readonly.md
+        stage: 11
+        depends_on:
+        - S54-T12
