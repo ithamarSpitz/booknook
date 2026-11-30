@@ -65,3 +65,7 @@ Unknown means don't cache. Body checks are an allowlist, never a denylist: store
 Tests: one malformed 200 per provider (HTML page, `{"foo":1}`, no `result`, no `data`, non-SRU XML) is rejected; an SSE Simania error is rejected; an SSE stream with a valid frame followed by an error frame is rejected; a prefixed NLI diagnostics is rejected; each valid shape is stored.
 - Budget query test: respond with a valid Hardcover body (e.g. `{"data":{"me":[{"id":1}]}}`) and assert `stored === 0`, `rejected === 0`, 2 network calls; a control with a non-budget query and the same body must be stored.
 - Empty detection uses the same unwrapping as the shape check: Simania looks at the inner `result.content[].text` JSON (empty array, `null`, or no items → empty); NLI `numberOfRecords` 0 (any prefix) → empty; Hardcover: every top-level `data` field null or an empty array → empty; Wikidata: empty `search`, empty `results.bindings`, or no entities → empty. Test one empty case per provider (7-day expiry) and one non-empty (30-day).
+
+# Current state (2026-11-30)
+
+The task worktree already holds the finished implementation: the attempt-4 work plus a reviewed hand-fix (allowlist body checks, strict SSE frames, empty detection, Wiktionary empty answers, temp cleanup, percent-decoded file URLs without `@std/path`). Both the operator review and `harness review S54-T4` passed it. Run the verification commands. Change nothing unless a command fails, and in that case only fix that failure. Report STATUS `implementation finished`.
