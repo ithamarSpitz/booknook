@@ -293,8 +293,6 @@ export function cachedFetch(
     if (g) (g[group] ??= newStats())[field]++;
   };
   const fs = options.fs ?? denoFs;
-  // Single-flight: concurrent requests with the same key share one fetch.
-  const inFlight = new Map<string, Promise<{ stored: boolean; response: Response | null; error?: unknown }>>();
   return async (input, init) => {
     const request = new Request(input as Request | string | URL, init);
     const url = new URL(request.url);
@@ -326,59 +324,15 @@ export function cachedFetch(
       // missing or unreadable entry: fetch
     }
 
-    // Single-flight: if another request with the same key is already fetching,
-    // wait for it then read the stored entry or get a clone.
-    const existing = inFlight.get(key);
-    if (existing) {
-      const result = await existing;
-      if (result.error !== undefined) throw result.error;
-      bump(group, "hits");
-      if (result.stored) {
-        // Read the stored entry
-        try {
-          const entry = JSON.parse(await fs.readTextFile(path));
-          const nullBody = [101, 204, 205, 304].includes(entry.status);
-          return new Response(nullBody ? null : entry.body, {
-            status: entry.status,
-            headers: entry.contentType
-              ? { "content-type": entry.contentType }
-              : {},
-          });
-        } catch {
-          // Stored entry unreadable; shouldn't happen, but fall through
-        }
-      }
-      // Non-storable response: return a clone
-      if (result.response) return result.response.clone();
-      // Should not reach here, but fall through to own fetch
-    }
-
-    // This is the first request for this key: do the fetch.
-    let resolveInFlight!: (v: { stored: boolean; response: Response | null; error?: unknown }) => void;
-    const flight = new Promise<{ stored: boolean; response: Response | null; error?: unknown }>((r) => {
-      resolveInFlight = r;
-    });
-    inFlight.set(key, flight);
-
     bump(group, "misses");
-    let response: Response;
-    try {
-      response = await fetchImpl(input, init);
-    } catch (error) {
-      inFlight.delete(key);
-      resolveInFlight({ stored: false, response: null, error });
-      throw error;
-    }
+    const response = await fetchImpl(input, init);
     const storable = (response.status >= 200 && response.status < 300) ||
       (response.status === 404 && url.hostname === "en.wiktionary.org");
-    let stored = false;
     if (storable) {
       try {
         const text = await response.clone().text();
         if (!passesBodyCheck(group, response.status, text)) {
           bump(group, "rejected");
-          inFlight.delete(key);
-          resolveInFlight({ stored: false, response: response.clone() });
           return response;
         }
         await fs.mkdir(options.dir);
@@ -413,13 +367,10 @@ export function cachedFetch(
           throw error;
         }
         bump(group, "stored");
-        stored = true;
       } catch {
         // cache write failure must not break the run
       }
     }
-    inFlight.delete(key);
-    resolveInFlight({ stored, response: response.clone() });
     return response;
   };
 }
