@@ -1321,16 +1321,30 @@ async function mainInner(
         string,
         Awaited<ReturnType<RunDeps["searchBooks"]>>
       >();
+      const prefetched = new Map<string, string[]>();
+      const prefetchOriginals = async (titles: string[]): Promise<void> => {
+        try {
+          const got = await deps.wikidataOriginals(titles);
+          for (const t of titles) prefetched.set(t, got.get(t) ?? []);
+        } catch {
+          // Per-title path runs as before and records its own failures.
+        }
+      };
       const originals = (title: string, name: string): Promise<string[]> =>
         memoized(originalsCache, title, rememberFailure, async (note) => {
-          let wikidata: Map<string, string[]>;
-          try {
-            wikidata = await deps.wikidataOriginals([title]);
-          } catch (error) {
-            note("wikidata", error);
-            throw error;
+          let wikidata: string[];
+          const stored = prefetched.get(title);
+          if (stored) wikidata = stored;
+          else {
+            try {
+              wikidata = (await deps.wikidataOriginals([title])).get(title) ??
+                [];
+            } catch (error) {
+              note("wikidata", error);
+              throw error;
+            }
           }
-          const found = new Set<string>(wikidata.get(title) ?? []);
+          const found = new Set<string>(wikidata);
           let nli: Awaited<ReturnType<RunDeps["nliOriginal"]>>;
           try {
             nli = await deps.nliOriginal(title, name);
@@ -1425,6 +1439,7 @@ async function mainInner(
           }
         },
         originals,
+        prefetchOriginals,
         linkedSimaniaIds,
       };
     };
