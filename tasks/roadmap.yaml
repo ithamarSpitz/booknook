@@ -1919,3 +1919,26 @@ sprints:
         stage: 14
         depends_on:
         - S54-T16
+  S55-title-precision:
+    name: title-match precision - numerals, omnibus, companion, shared prefix; NLI guard verdict order; dictionary needs exact NLI
+    tasks:
+      S55-T1:
+        file: tasks/sprint-55-title-precision/01-title-rules.md
+        stage: 1
+        depends_on: []
+      S55-T2:
+        file: tasks/sprint-55-title-precision/02-part1-callers.md
+        stage: 2
+        depends_on:
+        - S55-T1
+      S55-T3:
+        file: tasks/sprint-55-title-precision/03-guard-dictionary.md
+        stage: 3
+        depends_on:
+        - S55-T2
+      S55-T4:
+        file: tasks/sprint-55-title-precision/04-parity.md
+        stage: 4
+        depends_on:
+        - S55-T2
+        - S55-T3
