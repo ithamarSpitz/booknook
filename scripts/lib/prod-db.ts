@@ -83,16 +83,72 @@ async function readOnlyIsOn(sql: Sql): Promise<boolean> {
     ?.transaction_read_only === "on";
 }
 
+// deno-lint-ignore no-explicit-any
+type Loose = Record<string, any>;
+
+const KEEPALIVE_MS = 60_000;
+const ENTRY_POINTS = [
+  "handle",
+  "then",
+  "catch",
+  "finally",
+  "execute",
+  "values",
+  "raw",
+  "cursor",
+  "forEach",
+  "describe",
+];
+
+type Timers = {
+  setInterval: (fn: () => void, ms: number) => unknown;
+  clearInterval: (id: unknown) => void;
+};
+
+type GuardState = {
+  failed: boolean;
+  /** Latest reported default_transaction_read_only. */
+  latest: string | undefined;
+  /** A `set` has been sent on this session. */
+  setSent: boolean;
+};
+
 /**
- * Wraps `sql` so every top-level call first checks the recorded failure flag
- * and, every RECHECK_EVERY calls, queues a `show transaction_read_only` ahead
- * of the caller's query on the same connection (max: 1). A failed re-check
- * makes the next call throw. Calls are never awaited here, so fragments stay lazy.
+ * Wraps `sql` so every *executed* top-level query (then/execute/values/raw/
+ * cursor/forEach/describe, `unsafe`, `begin`) is preceded by
+ * `set default_transaction_read_only = on` and `set statement_timeout`, queued
+ * in the same tick (max: 1), so a reconnected session is read-only before the
+ * caller's query. Fragments are never executed, so they send nothing. The
+ * `set`s and check queries use the raw `sql` and do not recurse.
  */
-function guardReadOnly(sql: Sql, state: { failed: boolean }): Sql {
+function guardReadOnly(
+  sql: Sql,
+  state: GuardState,
+  statementTimeoutMs: number,
+  keepaliveMs: number,
+  timers: Timers,
+): Sql {
   let count = 0;
+  const run = (q: unknown): Promise<unknown> => {
+    const query = q as Loose;
+    if (typeof query.execute === "function") query.execute();
+    return Promise.resolve(query as PromiseLike<unknown>).then(() => {}, () => {
+      state.failed = true;
+    });
+  };
+  const sendSet = () => {
+    state.setSent = true;
+    run(sql`set default_transaction_read_only = on`);
+    run(sql.unsafe(`set statement_timeout = ${Math.trunc(statementTimeoutMs)}`));
+  };
+  const done = () => {
+    if (state.latest === "off" && state.setSent) state.failed = true;
+  };
   const check = () => {
     if (state.failed) throw new Error(NOT_READ_ONLY);
+  };
+  const onExecute = () => {
+    sendSet();
     if (++count % RECHECK_EVERY === 0) {
       readOnlyIsOn(sql).then(
         (ok) => {
@@ -102,58 +158,106 @@ function guardReadOnly(sql: Sql, state: { failed: boolean }): Sql {
       );
     }
   };
-  // `unsafe` and `begin` are queries too: guard and count them like templates.
-  const guarded = new Map<string | symbol, unknown>();
-  return new Proxy(sql, {
+  const instrument = (q: unknown): unknown => {
+    const query = q as Loose;
+    if (!query || typeof query.then !== "function" || typeof query.execute !== "function") {
+      return q;
+    }
+    let fired = false;
+    const fire = () => {
+      if (fired) return;
+      fired = true;
+      onExecute();
+      // Observe completion without triggering execution.
+      Promise.prototype.then.call(query as Promise<unknown>, done, done);
+    };
+    for (const name of ENTRY_POINTS) {
+      const orig = query[name];
+      if (typeof orig !== "function") continue;
+      Object.defineProperty(query, name, {
+        configurable: true,
+        writable: true,
+        value: (...args: unknown[]) => {
+          fire();
+          return orig.apply(query, args);
+        },
+      });
+    }
+    return q;
+  };
+
+  let timer: unknown;
+  const stopKeepalive = () => {
+    if (timer !== undefined) timers.clearInterval(timer);
+    timer = undefined;
+  };
+  const guardedMethods = new Map<string | symbol, unknown>();
+  const proxy: Sql = new Proxy(sql, {
     apply(target, thisArg, args) {
       check();
-      return Reflect.apply(target, thisArg, args);
+      return instrument(Reflect.apply(target, thisArg, args));
     },
     get(target, prop, receiver) {
       const value = Reflect.get(target, prop, receiver);
-      if ((prop === "unsafe" || prop === "begin") && typeof value === "function") {
-        if (!guarded.has(prop)) {
-          guarded.set(prop, (...args: unknown[]) => {
+      if (typeof value !== "function") return value;
+      if (prop === "unsafe" || prop === "begin" || prop === "end") {
+        if (!guardedMethods.has(prop)) {
+          guardedMethods.set(prop, (...args: unknown[]) => {
+            if (prop === "end") {
+              stopKeepalive();
+              return Reflect.apply(value, target, args);
+            }
             check();
-            return Reflect.apply(value, target, args);
+            if (prop === "unsafe") return instrument(Reflect.apply(value, target, args));
+            onExecute();
+            const result = Reflect.apply(value, target, args);
+            Promise.prototype.then.call(result as Promise<unknown>, done, done);
+            return result;
           });
         }
-        return guarded.get(prop);
+        return guardedMethods.get(prop);
       }
       return value;
     },
   });
+
+  timer = timers.setInterval(() => {
+    try {
+      (proxy`select 1` as unknown as PromiseLike<unknown>).then(() => {}, () => {});
+    } catch {
+      // failed flag already set; the next caller query reports it.
+    }
+  }, keepaliveMs);
+  const unref = (globalThis as Loose).Deno?.unrefTimer;
+  if (typeof timer === "number" && typeof unref === "function") unref(timer);
+  return proxy;
 }
 
 export async function openProdDb(
-  { readOnly = true, statementTimeoutMs = 60000, postgresFactory, env }: {
+  { readOnly = true, statementTimeoutMs = 60000, postgresFactory, env, keepaliveMs, timers }: {
     readOnly?: boolean;
     statementTimeoutMs?: number;
     postgresFactory?: PostgresFactory;
     /** Test hook: skips reading BOOKNOOK_ENV_FILE. */
     env?: { dbPassword: string; dbHost?: string };
+    /** Test hooks for the keepalive. */
+    keepaliveMs?: number;
+    timers?: Timers;
   } = {},
 ): Promise<Sql> {
   const { dbPassword, dbHost } = env ?? loadOperatorEnv();
-  const state = { failed: false };
+  const state: GuardState = { failed: false, latest: undefined, setSent: false };
   const options: Record<string, unknown> = {
     ...prodDbConfig(dbHost),
     password: dbPassword,
     ssl: "require",
     max: 1,
-    idle_timeout: 30,
     max_lifetime: 600,
     connect_timeout: 15,
   };
   if (readOnly) {
-    options.connection = {
-      default_transaction_read_only: "on",
-      statement_timeout: String(statementTimeoutMs),
-    };
     options.onparameter = (key: string, value: string) => {
-      if (key === "default_transaction_read_only" && value !== "on") {
-        state.failed = true;
-      }
+      if (key === "default_transaction_read_only") state.latest = value;
     };
   }
   const sql = (postgresFactory ??
@@ -162,14 +266,30 @@ export async function openProdDb(
   if (!readOnly) return sql;
 
   try {
+    // First set (queued ahead of the show) before the open-time check.
+    state.setSent = true;
+    for (
+      const q of [
+        sql`set default_transaction_read_only = on`,
+        sql.unsafe(`set statement_timeout = ${Math.trunc(statementTimeoutMs)}`),
+      ] as unknown as Loose[]
+    ) {
+      q.execute?.();
+      Promise.resolve(q as PromiseLike<unknown>).then(() => {}, () => {
+        state.failed = true;
+      });
+    }
     if (!(await readOnlyIsOn(sql))) throw new Error(NOT_READ_ONLY);
-    await sql`set default_transaction_read_only = on`;
+    if (state.failed) throw new Error(NOT_READ_ONLY);
   } catch (error) {
     await sql.end();
     throw error;
   }
 
-  return guardReadOnly(sql, state);
+  return guardReadOnly(sql, state, statementTimeoutMs, keepaliveMs ?? KEEPALIVE_MS, timers ?? {
+    setInterval: (fn, ms) => setInterval(fn, ms),
+    clearInterval: (id) => clearInterval(id as number),
+  });
 }
 
 /**
