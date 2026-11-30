@@ -1878,3 +1878,8 @@ sprints:
         depends_on:
         - S54-T6
         - S54-T7
+      S54-T9:
+        file: tasks/sprint-54-verify-speed/09-in-use.md
+        stage: 8
+        depends_on:
+        - S54-T8
