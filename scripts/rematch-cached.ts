@@ -48,7 +48,11 @@ import {
   checkHardcoverBudget,
   hardcoverDailyRemaining,
 } from "./lib/hardcover-budget.ts";
-import { loadOperatorEnv, openProdDb } from "./lib/prod-db.ts";
+import {
+  fallbackPopulationRows,
+  loadOperatorEnv,
+  openProdDb,
+} from "./lib/prod-db.ts";
 import {
   authorAgreesWithWork,
   confirmCandidate,
@@ -68,7 +72,13 @@ import {
 } from "./lib/provider-cache.ts";
 import { cacheDir as resolveCacheDir, runsDir } from "./lib/run-dirs.ts";
 import { matcherVersion } from "./lib/matcher-version.ts";
-import { historyRecorder, resultOfLines } from "./lib/run-history.ts";
+import {
+  historyRecorder,
+  latestByKey,
+  readRunHistory,
+  resultOfLines,
+  selectIncremental,
+} from "./lib/run-history.ts";
 import { type StatsSession, statsSession } from "./lib/provider-stats.ts";
 import { nliEnglishMismatch } from "./lib/nli-english-mismatch.ts";
 import {
@@ -89,7 +99,7 @@ import {
 } from "./repair-links.ts";
 
 const USAGE =
-  "Usage: rematch:cached [--apply] [--hebrew] [--explain] [--hardcover-id <id>] [--offset <n>] [--limit <n>] [--from <path>] [--cache-dir <dir>] [--no-cache] [--runs-dir <dir>] [--min-hardcover <n>] [--force-hardcover] [--concurrency <1-4>] [--work-timeout <30-3600>] [--out <file>] [--resume <file>]";
+  "Usage: rematch:cached [--apply] [--hebrew] [--explain] [--hardcover-id <id>] [--offset <n>] [--limit <n>] [--from <path>] [--cache-dir <dir>] [--no-cache] [--runs-dir <dir>] [--min-hardcover <n>] [--force-hardcover] [--concurrency <1-4>] [--work-timeout <30-3600>] [--out <file>] [--resume <file>] [--incremental [--max-age-days <1-365>]] [--in-use]";
 
 const BUDGET_CHECK_EVERY = 50;
 const PROGRESS_EVERY = 25;
@@ -178,6 +188,7 @@ export interface RunDeps {
       hardcoverId: number | null;
       offset: number;
       limit: number | null;
+      inUse?: boolean;
     },
   ) => Promise<RematchWork[]>;
   loadUnlinkedEditions: (sql: Sql) => Promise<EditionRow[]>;
@@ -226,6 +237,8 @@ export interface RunDeps {
   isSearchDocumentBook: (book: HardcoverBook) => boolean;
   hardcoverDailyRemaining: () => Promise<number | null>;
   checkHardcoverBudget: typeof checkHardcoverBudget;
+  /** Test seam: works between budget checks (default 50). */
+  budgetCheckEvery?: number;
   now: () => Date;
   sleep: (ms: number) => Promise<void>;
   readTextFile: (path: string) => Promise<string>;
@@ -235,8 +248,19 @@ export interface RunDeps {
 
 async function loadWorks(
   sql: Sql,
-  options: { hardcoverId: number | null; offset: number; limit: number | null },
+  options: {
+    hardcoverId: number | null;
+    offset: number;
+    limit: number | null;
+    inUse?: boolean;
+  },
 ): Promise<RematchWork[]> {
+  // Same population as the fallback report (recommendations + genre ones).
+  const inUse = options.inUse
+    ? sql`and w.id in (select work_id from (${
+      fallbackPopulationRows(sql)
+    }) as in_use)`
+    : sql``;
   const only = options.hardcoverId === null
     ? sql``
     : sql`and w.hardcover_id = ${options.hardcoverId}`;
@@ -246,7 +270,7 @@ async function loadWorks(
     where not exists (
       select 1 from public.editions as e
       where e.work_id = w.id and e.simania_id > 0
-    ) ${only}
+    ) ${only} ${inUse}
     order by w.id
     offset ${options.offset}
     limit ${options.limit}
@@ -367,6 +391,9 @@ interface CliOptions {
   workTimeout: number;
   out: string | null;
   resume: string | null;
+  incremental: boolean;
+  maxAgeDays: number;
+  inUse: boolean;
 }
 
 function parseArgs(args: string[]): CliOptions | null {
@@ -385,7 +412,11 @@ function parseArgs(args: string[]): CliOptions | null {
     workTimeout: 600,
     out: null,
     resume: null,
+    incremental: false,
+    maxAgeDays: 30,
+    inUse: false,
   };
+  let usedMaxAge = false;
   let usedOthers = false;
   let usedConcurrency = false;
   let usedTimeout = false;
@@ -395,6 +426,16 @@ function parseArgs(args: string[]): CliOptions | null {
     else if (arg === "--hebrew") options.hebrew = true;
     else if (arg === "--explain") options.explain = true;
     else if (arg === "--force-hardcover") options.forceHardcover = true;
+    else if (arg === "--incremental") options.incremental = true;
+    else if (arg === "--in-use") options.inUse = true;
+    else if (arg === "--max-age-days") {
+      const value = args[++i];
+      if (value === undefined || !/^\d+$/.test(value)) return null;
+      const days = Number(value);
+      if (days < 1 || days > 365) return null;
+      options.maxAgeDays = days;
+      usedMaxAge = true;
+    }
     else if (arg === "--concurrency") {
       const value = args[++i];
       if (value === undefined || !/^[1-4]$/.test(value)) return null;
@@ -455,6 +496,11 @@ function parseArgs(args: string[]): CliOptions | null {
     options.out !== null && options.resume !== null &&
     options.out !== options.resume
   ) return null;
+  if (usedMaxAge && !options.incremental) return null;
+  if (
+    options.incremental && (options.from !== null || options.apply)
+  ) return null;
+  if (options.inUse && (options.hebrew || options.from !== null)) return null;
   if (options.explain && !options.hebrew) return null;
   if (
     options.hebrew &&
@@ -826,16 +872,50 @@ async function mainInner(
       matcherVersion: () => matcherVersion(),
     })
     : null;
-  const finishRun = (summary: unknown) =>
+  const finishRun = (
+    summary: unknown,
+    stop?: { stopped: string; last_index: number },
+  ) =>
     history?.finish({
       args,
       summary,
       providers: JSON.parse(session.line()).providers,
+      ...stop,
     });
+  const population = options.inUse ? "in_use" : "all";
+  const populationField = options.inUse || options.incremental
+    ? { population }
+    : {};
+  // Selects before --offset / --limit; prints the incremental stderr line.
+  const incrementalFilter = <T>(
+    items: T[],
+    keyOf: (item: T) => string,
+    historyMode: "english" | "hebrew",
+  ): T[] => {
+    const { lines, runs } = readRunHistory(runsDir(args, Deno.env));
+    const latest = latestByKey(lines, historyMode, runs);
+    const { selected, why } = selectIncremental(items, keyOf, latest, {
+      matcherVersion: matcherVersion(),
+      now: deps.now(),
+      maxAgeDays: options.maxAgeDays,
+    });
+    deps.error(JSON.stringify({
+      incremental: {
+        selected: selected.length,
+        total: items.length,
+        why,
+        population,
+      },
+    }));
+    return selected;
+  };
   try {
     if (options.from !== null) return await runFromFile(deps, sql, options);
     if (options.hebrew) {
-      const loaded = await deps.loadUnlinkedEditions(sql);
+      let loaded = await deps.loadUnlinkedEditions(sql);
+      if (options.incremental) {
+        loaded = incrementalFilter(loaded, (e) => String(e.simania_id), "hebrew");
+      }
       const editions = loaded.slice(
         options.offset,
         options.limit === null ? undefined : options.offset + options.limit,
@@ -1045,7 +1125,7 @@ async function mainInner(
         if (failedEdition) failedEditions.push(index);
         flushOutputs();
 
-        if (processed % BUDGET_CHECK_EVERY === 0) {
+        if (processed % (deps.budgetCheckEvery ?? BUDGET_CHECK_EVERY) === 0) {
           const remaining = await deps.hardcoverDailyRemaining();
           if (
             remaining !== null && remaining < options.minHardcover &&
@@ -1060,6 +1140,10 @@ async function mainInner(
               works: processed,
             }));
             for (const [i, held] of heldLines) recordEdition(i, held, false);
+            finishRun(
+              { works: processed, ...populationField },
+              { stopped: "hardcover_budget", last_index: index },
+            );
             return 4;
           }
         }
@@ -1086,12 +1170,23 @@ async function mainInner(
         skipped,
         ...(rechecked > 0 ? { rechecked } : {}),
         ...(resumeState ? { resumed } : {}),
+        ...populationField,
       };
       deps.log(JSON.stringify(summary));
       finishRun(summary);
       return 0;
     }
-    const works = await deps.loadWorks(sql, options);
+    let works = await deps.loadWorks(
+      sql,
+      options.incremental ? { ...options, offset: 0, limit: null } : options,
+    );
+    if (options.incremental) {
+      works = incrementalFilter(works, (w) => String(w.id), "english");
+      works = works.slice(
+        options.offset,
+        options.limit === null ? undefined : options.offset + options.limit,
+      );
+    }
     const linkedSimaniaIds = await deps.loadLinkedSimaniaIds(sql);
     const store = deps.authorStore(sql);
     const soundStore: AuthorStore = options.apply ? store : {
@@ -1787,9 +1882,11 @@ async function mainInner(
       });
     };
     let resumed = 0;
+    let maxIndex = -1;
     const worker = async () => {
       while (!stop && nextWork < works.length) {
         const index = nextWork++;
+        if (index > maxIndex) maxIndex = index;
         if (finalIndices.has(index)) {
           resumed++;
           buffers[index] = [];
@@ -1817,7 +1914,7 @@ async function mainInner(
             },
           }));
         }
-        if ((index + 1) % BUDGET_CHECK_EVERY === 0) {
+        if ((index + 1) % (deps.budgetCheckEvery ?? BUDGET_CHECK_EVERY) === 0) {
           const remaining = await deps.hardcoverDailyRemaining();
           if (
             remaining !== null && remaining < options.minHardcover &&
@@ -1875,6 +1972,10 @@ async function mainInner(
         min: options.minHardcover,
         works: processed,
       }));
+      finishRun(
+        { works: processed, ...populationField },
+        { stopped: "hardcover_budget", last_index: maxIndex },
+      );
       return 4;
     }
 
@@ -1885,6 +1986,7 @@ async function mainInner(
       skipped,
       ...(rechecked > 0 ? { rechecked } : {}),
       ...(resumeState ? { resumed } : {}),
+      ...populationField,
     };
     deps.log(JSON.stringify(summary));
     finishRun(summary);

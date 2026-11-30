@@ -1,7 +1,7 @@
 // Run history (S54): runs.jsonl (one line per run) and history.jsonl (one
 // line per final result). Same flushed append writer as --out.
 
-import { openRunOut } from "./run-out.ts";
+import { memoryFiles, openRunOut } from "./run-out.ts";
 
 export type HistoryMode = "english" | "hebrew" | "measure";
 
@@ -82,19 +82,113 @@ export function resultOfLines(
   return null;
 }
 
-/** Latest history line per key for one mode (later run_at wins, then order). */
+export interface RunLine {
+  run_id: string;
+  stopped?: string;
+  last_index?: number;
+  [key: string]: unknown;
+}
+
+/** Parses JSONL text; a line cut by a kill is skipped. */
+export function parseJsonl<T>(text: string): T[] {
+  const out: T[] = [];
+  for (const part of text.split("\n")) {
+    if (part.trim() === "") continue;
+    try {
+      const line = JSON.parse(part);
+      if (line && typeof line === "object") out.push(line as T);
+    } catch {
+      // A line cut by a kill.
+    }
+  }
+  return out;
+}
+
+/** The last runs line per run_id (a resume appends a later one). */
+export function lastRunLines(runs: RunLine[]): Map<string, RunLine> {
+  const byRun = new Map<string, RunLine>();
+  for (const run of runs) {
+    if (typeof run.run_id === "string") byRun.set(run.run_id, run);
+  }
+  return byRun;
+}
+
+function readText(path: string): string {
+  try {
+    return path.startsWith(MEMORY)
+      ? memoryFiles.get(path) ?? ""
+      : Deno.readTextFileSync(path);
+  } catch {
+    return "";
+  }
+}
+
+/** Reads history.jsonl and runs.jsonl of a runs directory (missing = empty). */
+export function readRunHistory(dir: string): {
+  lines: HistoryLine[];
+  runs: Map<string, RunLine>;
+} {
+  return {
+    lines: parseJsonl<HistoryLine>(readText(join(dir, "history.jsonl"))),
+    runs: lastRunLines(parseJsonl<RunLine>(readText(join(dir, "runs.jsonl")))),
+  };
+}
+
+/**
+ * Latest history line per key for one mode (later run_at wins, then order).
+ * With `finishedRuns`, lines of runs that wrote no runs line (crashed or
+ * killed) are ignored, so their keys count as unchecked.
+ */
 export function latestByKey(
   lines: HistoryLine[],
   mode: HistoryMode,
+  finishedRuns?: { has(runId: string): boolean },
 ): Map<string, HistoryLine> {
   const latest = new Map<string, HistoryLine>();
   for (const line of lines) {
     if (line.mode !== mode) continue;
+    if (finishedRuns && !finishedRuns.has(line.run_id)) continue;
     const key = String(line.key);
     const seen = latest.get(key);
     if (!seen || line.run_at >= seen.run_at) latest.set(key, line);
   }
   return latest;
+}
+
+export interface IncrementalWhy {
+  new: number;
+  timing: number;
+  matcher: number;
+  age: number;
+}
+
+/** Keeps the items whose latest history line is missing, timing, another
+ * matcher version or older than maxAgeDays (S54). Order is preserved. */
+export function selectIncremental<T>(
+  items: T[],
+  keyOf: (item: T) => string,
+  latest: Map<string, HistoryLine>,
+  options: { matcherVersion: string; now: Date; maxAgeDays: number },
+): { selected: T[]; why: IncrementalWhy } {
+  const why: IncrementalWhy = { new: 0, timing: 0, matcher: 0, age: 0 };
+  const selected: T[] = [];
+  const limit = options.maxAgeDays * 86_400_000;
+  for (const item of items) {
+    const line = latest.get(keyOf(item));
+    let reason: keyof IncrementalWhy | null = null;
+    if (!line) reason = "new";
+    else if (line.timing || isTimingClass(line.result)) reason = "timing";
+    else if (line.matcher_version !== options.matcherVersion) {
+      reason = "matcher";
+    } else if (options.now.getTime() - Date.parse(line.run_at) > limit) {
+      reason = "age";
+    }
+    if (reason) {
+      why[reason]++;
+      selected.push(item);
+    }
+  }
+  return { selected, why };
 }
 
 export interface HistoryRecorder {
@@ -112,6 +206,8 @@ export interface HistoryRecorder {
     args: string[];
     summary: unknown;
     providers: unknown;
+    stopped?: string;
+    last_index?: number;
   }): void;
 }
 
@@ -178,6 +274,9 @@ export function historyRecorder(
           args: info.args,
           summary: info.summary,
           providers: info.providers,
+          ...(info.stopped
+            ? { stopped: info.stopped, last_index: info.last_index }
+            : {}),
         })
       );
     },
