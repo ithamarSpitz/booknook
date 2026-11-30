@@ -1914,3 +1914,8 @@ sprints:
         stage: 13
         depends_on:
         - S54-T13
+      S54-T15:
+        file: tasks/sprint-54-verify-speed/15-batch-originals.md
+        stage: 14
+        depends_on:
+        - S54-T16
