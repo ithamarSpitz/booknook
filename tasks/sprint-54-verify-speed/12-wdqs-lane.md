@@ -43,7 +43,17 @@ Measured on the live bench (50 works) and a 15-work probe:
    `throttledProviderFetch` uses both. Keep `throttledWikimediaFetch` limiting all Wikimedia hosts (both lanes).
 2. **Stats.** `STAT_GROUPS` gains `wdqs`, so the providers line reports it separately from `wikimedia`. Update the provider-stats sentence in `docs/contract.md` (the groups list) and the stats tests.
 3. **Single-flight in the cache.** In `scripts/lib/provider-cache.ts`, concurrent requests with the same cache key share one network request. The first caller fetches; the others wait for it, then read the stored entry, or, if the body was not storable, get their own copy of the response (`clone()`), not a second request. Count the waiters as `cache_hits` in stats, not as requests. A failure is passed to every waiter; nothing is cached for it.
-4. Do not change query text, timeouts, retry counts or any matcher logic.
+4. **Timeout counts from dispatch, not from queueing.** `fetchTimeout` (`supabase/functions/_shared/utils.ts`, app code: do NOT edit it) creates its abort signal and starts its 12 s / 25 s timer *before* calling `fetch`, so today time spent waiting in the throttle queue counts against the timeout. In `hostLimitedFetch`, for a request with `init.signal`:
+   - do not pass the caller's signal while the request is queued, and do not fail a request whose caller signal fired while it was queued;
+   - at dispatch, pass a new signal of your own;
+   - when the caller's signal aborts at time `t`, abort your signal at `t + queueMs`, where `queueMs` = dispatch time − enqueue time. That way the request gets its full timeout from dispatch, whatever the timeout value;
+   - if the caller's signal already fired during the queue, schedule your abort `(abortTime − enqueueTime)` after dispatch;
+   - clear that pending abort once the response headers arrive (fetchTimeout clears its own timer at that point too);
+   - a later abort rejects with an `AbortError` DOMException, so `fetchRetry`'s retry still works;
+   - do not cancel a request because of the queue, except for the existing QUEUE_TIMEOUT_MS host queue timeout.
+   If this cannot be done in `scripts/lib/provider-throttle.ts` alone, stop and report it; do not edit `supabase/functions/**`.
+5. **Queue time in stats.** Each stats group gains `queue_ms`: the summed time requests waited in the throttle before dispatch. `ms` keeps its current meaning (queued plus network). Name the field in the provider-stats sentence of `docs/contract.md`.
+6. Do not change query text, timeout values, retry counts or any matcher logic.
 
 # Acceptance criteria
 
@@ -56,5 +66,7 @@ Measured on the live bench (50 works) and a 15-work probe:
    - two concurrent identical requests produce one fetch, and both get the body;
    - a failing shared fetch rejects both, and nothing is stored;
    - a non-storable response gives each caller a readable body.
-4. Existing tests pass. Update only the assertions that list the stat groups, and name them in the report.
-5. All verification commands pass.
+4. `provider-throttle.test.ts` (fake clock and fetch): a request queued behind a slow request for longer than its caller's timeout still succeeds once its turn comes, while a request whose network time exceeds its timeout counted from dispatch is aborted with an `AbortError`.
+5. `provider-stats.test.ts`: `queue_ms` sums the queue wait.
+6. Existing tests pass. Update only the assertions that list the stat groups or fields, and name them in the report.
+7. All verification commands pass.
