@@ -7,6 +7,7 @@ review: true
 allow_protected: false
 depends_on:
   - S55-T2
+  - S55-T5
 allowed_paths:
   - scripts/lib/nli-english-mismatch.ts
   - scripts/rematch-cached.ts

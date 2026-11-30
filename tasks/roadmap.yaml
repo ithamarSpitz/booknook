@@ -1931,11 +1931,17 @@ sprints:
         stage: 2
         depends_on:
         - S55-T1
+      S55-T5:
+        file: tasks/sprint-55-title-precision/05-provider-cache-flake.md
+        stage: 2
+        depends_on:
+        - S55-T1
       S55-T3:
         file: tasks/sprint-55-title-precision/03-guard-dictionary.md
         stage: 3
         depends_on:
         - S55-T2
+        - S55-T5
       S55-T4:
         file: tasks/sprint-55-title-precision/04-parity.md
         stage: 4
