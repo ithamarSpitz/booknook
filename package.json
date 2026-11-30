@@ -25,6 +25,7 @@
     "report:omnibus": "deno run --allow-net --allow-env --allow-read --allow-sys scripts/report-omnibus.ts",
     "series:links": "deno run --allow-net --allow-env --allow-read --allow-sys scripts/series-links.ts",
     "recheck:links": "deno run --allow-net --allow-env --allow-read --allow-write --allow-sys scripts/recheck-links.ts",
+    "report:stuck": "deno run --allow-read --allow-env scripts/report-stuck.ts",
     "rematch:cached": "deno run --allow-net --allow-env --allow-read --allow-write --allow-sys scripts/rematch-cached.ts",
     "bench:rematch": "deno run --allow-net --allow-env --allow-read --allow-write --allow-sys scripts/bench-rematch.ts",
     "check:run-health": "deno run --allow-read scripts/check-run-health.ts",
