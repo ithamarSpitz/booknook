@@ -77,3 +77,32 @@ Deno.test("hebrew has_translator split", () => {
   assertEquals(h.top.length, 2);
   assertEquals(run(["--mode", "hebrew"]).english, undefined);
 });
+
+Deno.test("partial runs are listed and excluded from the ages", () => {
+  const lines = [
+    L(1, "english", "a", "no_candidate"),
+    L(2, "english", "a", "no_candidate"), // r2 crashed: no runs line
+    L(3, "english", "d", "no_candidate"), // r3 stopped at the budget
+  ];
+  const runs = [
+    { run_id: "r1", mode: "english" },
+    { run_id: "r3", mode: "english", stopped: "hardcover_budget", last_index: 4 },
+  ];
+  const out: string[] = [];
+  main([], {
+    now: () => new Date("2026-12-01T00:00:00Z"),
+    read: (path) =>
+      (path.endsWith("runs.jsonl") ? runs : lines).map((x) => JSON.stringify(x))
+        .join("\n"),
+    log: (t) => out.push(t),
+    env: { get: () => undefined },
+  });
+  const e = JSON.parse(out[0]).english;
+  assertEquals(e.keys, 1); // only r1 lines count
+  assertEquals(e.top[0].last_run, "2026-11-10T00:00:00Z");
+  assertEquals(e.top[0].runs_unresolved, 1);
+  assertEquals(e.partial_runs, [
+    { run_id: "r2", stopped: null, last_index: null },
+    { run_id: "r3", stopped: "hardcover_budget", last_index: 4 },
+  ]);
+});

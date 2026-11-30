@@ -5,7 +5,10 @@ import {
   type HistoryLine,
   type HistoryMode,
   isTimingClass,
+  lastRunLines,
   latestByKey,
+  parseJsonl,
+  type RunLine,
 } from "./lib/run-history.ts";
 
 const MODES: HistoryMode[] = ["english", "hebrew", "measure"];
@@ -52,15 +55,38 @@ const reasonOf = (line: HistoryLine) =>
   isTimingClass(line.result) ? "provider_failure" : line.result;
 
 export function buildReport(
-  lines: HistoryLine[],
-  options: { now: Date; top?: number; mode?: HistoryMode },
+  allLines: HistoryLine[],
+  options: {
+    now: Date;
+    top?: number;
+    mode?: HistoryMode;
+    runs?: Map<string, RunLine>;
+  },
 ) {
+  // Partial runs (stopped, or no runs line) are listed, never used for ages.
+  const runs = options.runs ?? new Map<string, RunLine>();
+  const partial = new Map<string, RunLine | null>();
+  for (const line of allLines) {
+    const run = runs.get(line.run_id);
+    if (!run || run.stopped) partial.set(line.run_id, run ?? null);
+  }
+  const lines = allLines.filter((line) => !partial.has(line.run_id));
   const now = options.now.getTime();
   const top = options.top ?? 30;
   const report: Record<string, unknown> = {};
   for (const mode of options.mode ? [options.mode] : MODES) {
     const modeLines = lines.filter((line) => line.mode === mode);
-    if (modeLines.length === 0) continue;
+    const partialRuns = [...partial]
+      .filter(([id]) =>
+        allLines.some((l) => l.run_id === id && l.mode === mode) ||
+        runs.get(id)?.mode === mode
+      )
+      .map(([run_id, run]) => ({
+        run_id,
+        stopped: run?.stopped ?? null,
+        last_index: run?.last_index ?? null,
+      }));
+    if (modeLines.length === 0 && partialRuns.length === 0) continue;
     const latest = latestByKey(modeLines, mode);
     const byKey = new Map<string, HistoryLine[]>();
     for (const line of modeLines) {
@@ -142,25 +168,16 @@ export function buildReport(
         }
         : {}),
       top: stuck.slice(0, top),
+      ...(partialRuns.length > 0 ? { partial_runs: partialRuns } : {}),
     };
   }
   return report;
 }
 
 export function parseHistory(text: string): HistoryLine[] {
-  const lines: HistoryLine[] = [];
-  for (const part of text.split("\n")) {
-    if (part.trim() === "") continue;
-    try {
-      const line = JSON.parse(part);
-      if (line && typeof line.key !== "undefined" && line.result) {
-        lines.push(line);
-      }
-    } catch {
-      // A line cut by a kill.
-    }
-  }
-  return lines;
+  return parseJsonl<HistoryLine>(text).filter((line) =>
+    typeof line.key !== "undefined" && line.result
+  );
 }
 
 const USAGE =
@@ -202,10 +219,19 @@ export function main(
   } catch {
     // No history yet: an empty report.
   }
+  let runsText = "";
+  try {
+    runsText = (deps.read ?? Deno.readTextFileSync)(
+      `${dir.replace(/[\\/]+$/, "")}/runs.jsonl`,
+    );
+  } catch {
+    // No runs file: every run counts as partial.
+  }
+  const runs = lastRunLines(parseJsonl<RunLine>(runsText));
   const now = (deps.now ?? (() => new Date()))();
   log(JSON.stringify({
     generated_at: now.toISOString(),
-    ...buildReport(parseHistory(text), { now, top, mode }),
+    ...buildReport(parseHistory(text), { now, top, mode, runs }),
   }));
   return 0;
 }
