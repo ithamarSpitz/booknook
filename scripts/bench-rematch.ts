@@ -1,5 +1,4 @@
 // Bench (S54): run the English dry run twice in-process with one cache.
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   applyCliProviderPolicy,
@@ -8,6 +7,7 @@ import {
 import type { RunDeps } from "./rematch-cached.ts";
 import { newProviderStats, statsSession } from "./lib/provider-stats.ts";
 import type { ProviderStats } from "./lib/provider-stats.ts";
+import { cacheDir as resolveCacheDir } from "./lib/run-dirs.ts";
 import type { CacheStats } from "./lib/provider-cache.ts";
 
 const USAGE =
@@ -79,7 +79,11 @@ export async function main(
     error(USAGE);
     return 2;
   }
-  const cacheDir = parsed.cacheDir || join(tmpdir(), "booknook-bench-cache");
+  // Without an explicit --cache-dir the bench gets a fresh directory under the
+  // runs cache, so run 1 is always cold and the comparison with run 2 holds.
+  // `cacheDir()` is null only for --no-cache, which the bench does not accept.
+  const runsCache = resolveCacheDir([], Deno.env) as string;
+  const cacheDir = parsed.cacheDir || join(runsCache, `bench-${now()}`);
   const runArgs = [
     "--limit",
     String(parsed.limit),
@@ -99,7 +103,7 @@ export async function main(
     const lines: string[] = [];
     const providers = newProviderStats();
     const session = statsSession(providers, now);
-    const cache: CacheStats = { hits: 0, misses: 0, stored: 0 };
+    const cache: CacheStats = { hits: 0, misses: 0, stored: 0, rejected: 0 };
     const started = now();
     // The Hardcover quota check is never cached, so it is a network call by
     // design. Run 2 stubs it so that `network_in_run2` counts only provider

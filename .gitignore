@@ -26,3 +26,6 @@ __pycache__/
 .venv/
 .mypy_cache/
 .ruff_cache/
+
+# Run history and response cache
+runs/
