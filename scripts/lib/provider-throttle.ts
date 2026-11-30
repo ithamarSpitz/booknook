@@ -8,13 +8,19 @@ function urlOf(input: RequestInfo | URL): string {
   return String(input instanceof Request ? input.url : input);
 }
 
+function isWdqs(input: RequestInfo | URL): boolean {
+  return /query\.wikidata\.org/.test(urlOf(input));
+}
+
 function isWikimedia(input: RequestInfo | URL): boolean {
-  return /(?:wikidata|wiktionary|wikipedia)\.org/.test(urlOf(input));
+  return !isWdqs(input) && /(?:wikidata|wiktionary|wikipedia)\.org/.test(urlOf(input));
 }
 
 function isHardcover(input: RequestInfo | URL): boolean {
   return /hardcover\.app/.test(urlOf(input));
 }
+
+export const QUEUE_WAIT_CALLBACK = Symbol.for("booknook.queue_wait_callback");
 
 const MAX_RETRY_AFTER_S = 60;
 const QUEUE_TIMEOUT_MS = 5 * 60 * 1000;
@@ -48,9 +54,10 @@ export interface HostGroup {
 }
 
 export const HOST_GROUPS: Record<
-  "wikimedia" | "hardcover" | "simania" | "nli",
+  "wdqs" | "wikimedia" | "hardcover" | "simania" | "nli",
   HostGroup
 > = {
+  wdqs: { matches: isWdqs, spacingMs: 300, maxRetries: 6 },
   wikimedia: { matches: isWikimedia, spacingMs: 300, maxRetries: 6 },
   hardcover: { matches: isHardcover, spacingMs: 1000, maxRetries: 5 },
   simania: { matches: isSimania, spacingMs: 250, maxRetries: 5 },
@@ -75,6 +82,23 @@ export function hostLimitedFetch(
   return ((input: RequestInfo | URL, init?: RequestInit) => {
     const state = states.find((s) => s.group.matches(input));
     if (!state) return fetchImpl(input, init);
+
+    const callerSignal = init?.signal ??
+      (input instanceof Request ? input.signal : undefined);
+    const enqueueTime = now();
+    let callerAbortTime: number | null = null;
+    let onCallerAbort: (() => void) | undefined;
+    if (callerSignal) {
+      if (callerSignal.aborted) {
+        callerAbortTime = enqueueTime;
+      } else {
+        onCallerAbort = () => {
+          callerAbortTime = now();
+        };
+        callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+      }
+    }
+
     const { spacingMs, maxRetries } = state.group;
     const name = Object.entries(HOST_GROUPS).find(([, g]) =>
       g === state.group
@@ -86,16 +110,72 @@ export function hostLimitedFetch(
       else pending.set(name, n);
     };
     const run = async (): Promise<Response> => {
+      let isFirstAttempt = true;
       for (let attempt = 0;; attempt++) {
         const wait = Math.max(0, spacingMs - (now() - state.lastStart));
         if (wait > 0) await sleep(wait);
         state.lastStart = now();
-        const response = await fetchImpl(input, init);
-        if (response.status !== 429 || attempt >= maxRetries) return response;
-        const seconds = retryAfterSeconds(response);
-        if (seconds > MAX_RETRY_AFTER_S) return response;
-        await response.body?.cancel();
-        await sleep(seconds * 1000);
+        const dispatchTime = now();
+
+        if (isFirstAttempt) {
+          isFirstAttempt = false;
+          const queueMs = dispatchTime - enqueueTime;
+          const onQueueWait = (init as Record<string | symbol, unknown> | undefined)?.[
+            QUEUE_WAIT_CALLBACK
+          ] as ((ms: number) => void) | undefined;
+          if (onQueueWait) onQueueWait(queueMs);
+        }
+
+        const queueMs = dispatchTime - enqueueTime;
+        let dispatchController: AbortController | undefined;
+        let abortTimer: ReturnType<typeof setTimeout> | undefined;
+        let callInit = init;
+
+        if (callerSignal) {
+          dispatchController = new AbortController();
+          callInit = { ...init, signal: dispatchController.signal };
+
+          const scheduleAbort = (t: number) => {
+            const targetAbortTime = t + queueMs;
+            const delay = Math.max(0, targetAbortTime - now());
+            abortTimer = setTimeout(() => {
+              dispatchController?.abort(
+                new DOMException("The operation was aborted.", "AbortError"),
+              );
+            }, delay);
+          };
+
+          if (callerAbortTime !== null) {
+            scheduleAbort(callerAbortTime);
+          } else if (callerSignal.aborted) {
+            callerAbortTime = now();
+            scheduleAbort(callerAbortTime);
+          } else {
+            const priorListener = onCallerAbort;
+            onCallerAbort = () => {
+              callerAbortTime = now();
+              scheduleAbort(callerAbortTime);
+            };
+            if (priorListener) {
+              callerSignal.removeEventListener("abort", priorListener);
+            }
+            callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+          }
+        }
+
+        try {
+          const response = await fetchImpl(input, callInit);
+          if (response.status !== 429 || attempt >= maxRetries) return response;
+          const seconds = retryAfterSeconds(response);
+          if (seconds > MAX_RETRY_AFTER_S) return response;
+          await response.body?.cancel();
+          await sleep(seconds * 1000);
+        } finally {
+          if (abortTimer !== undefined) clearTimeout(abortTimer);
+          if (callerSignal && onCallerAbort) {
+            callerSignal.removeEventListener("abort", onCallerAbort);
+          }
+        }
       }
     };
     const prev = state.chain;
@@ -112,6 +192,9 @@ export function hostLimitedFetch(
       });
     });
     return gate.then(run).finally(() => {
+      if (callerSignal && onCallerAbort) {
+        callerSignal.removeEventListener("abort", onCallerAbort);
+      }
       release();
       settle();
     });
@@ -133,10 +216,15 @@ export function throttledWikimediaFetch(
   sleep: Sleep = realSleep,
   now: Now = Date.now,
 ): typeof fetch {
-  return hostLimitedFetch(fetchImpl, [HOST_GROUPS.wikimedia], sleep, now);
+  return hostLimitedFetch(
+    fetchImpl,
+    [HOST_GROUPS.wdqs, HOST_GROUPS.wikimedia],
+    sleep,
+    now,
+  );
 }
 
-/** All four host groups behind one limiter (used by the rematch CLI). */
+/** All five host groups behind one limiter (used by the rematch CLI). */
 export function throttledProviderFetch(
   fetchImpl: typeof fetch,
   sleep: Sleep = realSleep,

@@ -1,8 +1,9 @@
 // Per-provider request statistics for the operator scripts (S54).
-import { HOST_GROUPS } from "./provider-throttle.ts";
+import { HOST_GROUPS, QUEUE_WAIT_CALLBACK } from "./provider-throttle.ts";
 
 export const STAT_GROUPS = [
   "hardcover",
+  "wdqs",
   "wikimedia",
   "simania",
   "nli",
@@ -13,6 +14,7 @@ export type StatGroup = (typeof STAT_GROUPS)[number];
 export interface GroupStats {
   requests: number;
   ms: number;
+  queue_ms: number;
   ok: number;
   s4xx: number;
   s429: number;
@@ -29,6 +31,7 @@ export function newProviderStats(): ProviderStats {
     stats[group] = {
       requests: 0,
       ms: 0,
+      queue_ms: 0,
       ok: 0,
       s4xx: 0,
       s429: 0,
@@ -59,8 +62,17 @@ export function statsFetch(
     const group = stats[classifyUrl(input)];
     const start = now();
     group.requests++;
+    const patchedInit = Object.assign({}, init, {
+      [QUEUE_WAIT_CALLBACK]: (ms: number) => {
+        group.queue_ms += ms;
+        const outer = (init as Record<string | symbol, unknown> | undefined)?.[
+          QUEUE_WAIT_CALLBACK
+        ] as ((ms: number) => void) | undefined;
+        if (outer) outer(ms);
+      },
+    });
     try {
-      const response = await fetchImpl(input, init);
+      const response = await fetchImpl(input, patchedInit);
       group.ms += now() - start;
       if (response.status === 429) group.s429++;
       if (response.status >= 400 && response.status < 500) group.s4xx++;
@@ -90,7 +102,7 @@ export function callCountFetch(
 }
 
 export function newCallCounts(): Record<StatGroup, number> {
-  return { hardcover: 0, wikimedia: 0, simania: 0, nli: 0, other: 0 };
+  return { hardcover: 0, wdqs: 0, wikimedia: 0, simania: 0, nli: 0, other: 0 };
 }
 
 /** Fill `cache_hits` from the call counts. */
