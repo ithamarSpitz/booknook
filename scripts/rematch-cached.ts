@@ -49,7 +49,8 @@ import {
   hardcoverDailyRemaining,
 } from "./lib/hardcover-budget.ts";
 import {
-  fallbackPopulationRows,
+  inUseBySource,
+  inUseWorkIds,
   loadOperatorEnv,
   openProdDb,
 } from "./lib/prod-db.ts";
@@ -190,7 +191,7 @@ export interface RunDeps {
       limit: number | null;
       inUse?: boolean;
     },
-  ) => Promise<RematchWork[]>;
+  ) => Promise<(RematchWork & { sources?: string[] | null })[]>;
   loadUnlinkedEditions: (sql: Sql) => Promise<EditionRow[]>;
   authorStore: (sql: Sql) => AuthorStore;
   loadLinkedSimaniaIds: (sql: Sql) => Promise<Set<number>>;
@@ -246,7 +247,9 @@ export interface RunDeps {
   error: (message: string) => void;
 }
 
-async function loadWorks(
+type InUseRematchWork = RematchWork & { sources?: string[] | null };
+
+export async function loadWorks(
   sql: Sql,
   options: {
     hardcoverId: number | null;
@@ -254,18 +257,24 @@ async function loadWorks(
     limit: number | null;
     inUse?: boolean;
   },
-): Promise<RematchWork[]> {
-  // Same population as the fallback report (recommendations + genre ones).
+): Promise<InUseRematchWork[]> {
+  // Shared in-use population (shelf + non-dismissed recs + genre).
   const inUse = options.inUse
-    ? sql`and w.id in (select work_id from (${
-      fallbackPopulationRows(sql)
-    }) as in_use)`
+    ? sql`and w.id in (select work_id from (${inUseWorkIds(sql)}) as in_use)`
     : sql``;
+  const sources = options.inUse
+    ? sql`(
+        select array_agg(distinct used.source)
+        from (${inUseWorkIds(sql)}) as used
+        where used.work_id = w.id
+      )`
+    : sql`null`;
   const only = options.hardcoverId === null
     ? sql``
     : sql`and w.hardcover_id = ${options.hardcoverId}`;
-  return await sql<RematchWork[]>`
-    select w.id, w.hardcover_id, w.original_title, w.original_authors
+  return await sql<InUseRematchWork[]>`
+    select w.id, w.hardcover_id, w.original_title, w.original_authors,
+      ${sources} as sources
     from public.works as w
     where not exists (
       select 1 from public.editions as e
@@ -883,9 +892,16 @@ async function mainInner(
       ...stop,
     });
   const population = options.inUse ? "in_use" : "all";
-  const populationField = options.inUse || options.incremental
-    ? { population }
-    : {};
+  let inUseCounts: ReturnType<typeof inUseBySource> | null = null;
+  const populationFields = () =>
+    options.inUse || options.incremental
+      ? {
+        population,
+        ...(options.inUse && inUseCounts
+          ? { in_use_by_source: inUseCounts }
+          : {}),
+      }
+      : {};
   // Selects before --offset / --limit; prints the incremental stderr line.
   const incrementalFilter = <T>(
     items: T[],
@@ -1141,7 +1157,7 @@ async function mainInner(
             }));
             for (const [i, held] of heldLines) recordEdition(i, held, false);
             finishRun(
-              { works: processed, ...populationField },
+              { works: processed, ...populationFields() },
               { stopped: "hardcover_budget", last_index: index },
             );
             return 4;
@@ -1170,7 +1186,7 @@ async function mainInner(
         skipped,
         ...(rechecked > 0 ? { rechecked } : {}),
         ...(resumeState ? { resumed } : {}),
-        ...populationField,
+        ...populationFields(),
       };
       deps.log(JSON.stringify(summary));
       finishRun(summary);
@@ -1180,6 +1196,7 @@ async function mainInner(
       sql,
       options.incremental ? { ...options, offset: 0, limit: null } : options,
     );
+    if (options.inUse) inUseCounts = inUseBySource(works);
     if (options.incremental) {
       works = incrementalFilter(works, (w) => String(w.id), "english");
       works = works.slice(
@@ -1973,7 +1990,7 @@ async function mainInner(
         works: processed,
       }));
       finishRun(
-        { works: processed, ...populationField },
+        { works: processed, ...populationFields() },
         { stopped: "hardcover_budget", last_index: maxIndex },
       );
       return 4;
@@ -1986,7 +2003,7 @@ async function mainInner(
       skipped,
       ...(rechecked > 0 ? { rechecked } : {}),
       ...(resumeState ? { resumed } : {}),
-      ...populationField,
+      ...populationFields(),
     };
     deps.log(JSON.stringify(summary));
     finishRun(summary);

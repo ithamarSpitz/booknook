@@ -95,6 +95,43 @@ export async function openProdDb(
   return sql;
 }
 
+/**
+ * The shared in-use population: rows of (work_id, source) where source is
+ * "shelf", "rec" (non-dismissed recommendation) or "genre". A work may appear
+ * under several sources. Usable as a subquery: `(${inUseWorkIds(sql)}) as used`.
+ */
+export function inUseWorkIds(sql: Sql) {
+  return sql`
+    select e.work_id, 'shelf'::text as source
+    from public.shelf_books as sb
+    inner join public.editions as e on e.simania_id = sb.simania_id
+    where e.work_id is not null
+    union all
+    select r.work_id, 'rec'::text as source
+    from public.recommendations as r
+    where r.work_id is not null and r.dismissed = false
+    union all
+    select g.work_id, 'genre'::text as source
+    from public.genre_recommendations as g
+    where g.work_id is not null
+  `;
+}
+
+export const IN_USE_SOURCES = ["shelf", "rec", "genre"] as const;
+
+/** Distinct works per source, from rows carrying `sources`. */
+export function inUseBySource(
+  works: { sources?: string[] | null }[],
+): Record<(typeof IN_USE_SOURCES)[number], number> {
+  const counts = { shelf: 0, rec: 0, genre: 0 };
+  for (const work of works) {
+    for (const source of new Set(work.sources ?? [])) {
+      if (source in counts) counts[source as keyof typeof counts]++;
+    }
+  }
+  return counts;
+}
+
 export function shelvedUnlinkedEditions(sql: Sql) {
   return sql`
     select distinct

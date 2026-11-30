@@ -383,6 +383,7 @@ Deno.test("without --all the in-use population and legacy JSON stay unchanged", 
     duplicate_titles: [],
     linked_other_titles: [],
     rechecked: 0,
+    in_use_by_source: { shelf: 0, rec: 0, genre: 0 },
   });
 });
 

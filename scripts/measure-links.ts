@@ -15,7 +15,7 @@ import {
 import { sameAuthor } from "../supabase/functions/_shared/author-sound.ts";
 import { normalize, similarity } from "../supabase/functions/_shared/utils.ts";
 import { authorAgreesWithWork } from "./lib/rematch.ts";
-import { openProdDb } from "./lib/prod-db.ts";
+import { inUseBySource, inUseWorkIds, openProdDb } from "./lib/prod-db.ts";
 import {
   cachedFetch,
   type CacheStats,
@@ -35,6 +35,7 @@ export interface InUseWork {
   original_authors: string[];
   has_hebrew: boolean;
   simania_id: number | null;
+  sources?: string[] | null;
 }
 
 export interface MeasureProviders {
@@ -543,16 +544,6 @@ export async function classifyUnlinkedWork(
 
 export function loadInUseWorks(sql: Sql): Promise<InUseWork[]> {
   return sql<InUseWork[]>`
-    with used as (
-      select work_id from public.recommendations where work_id is not null
-      union
-      select work_id from public.genre_recommendations where work_id is not null
-      union
-      select e.work_id
-      from public.shelf_books as sb
-      inner join public.editions as e on e.simania_id = sb.simania_id
-      where e.work_id is not null
-    )
     select w.id, w.original_title, w.original_authors,
       exists (
         select 1 from public.editions as e
@@ -561,9 +552,14 @@ export function loadInUseWorks(sql: Sql): Promise<InUseWork[]> {
       (
         select min(e.simania_id) from public.editions as e
         where e.work_id = w.id and e.simania_id > 0
-      ) as simania_id
-    from used
-    inner join public.works as w on w.id = used.work_id
+      ) as simania_id,
+      (
+        select array_agg(distinct used.source)
+        from (${inUseWorkIds(sql)}) as used
+        where used.work_id = w.id
+      ) as sources
+    from public.works as w
+    where w.id in (select work_id from (${inUseWorkIds(sql)}) as in_use)
     order by w.id
   `;
 }
@@ -1023,6 +1019,7 @@ export async function main(
       };
     const summary = {
       ...measurement,
+      ...(requested.all ? {} : { in_use_by_source: inUseBySource(works) }),
       ...(wrongSample ? { wrong_sample: wrongSample } : {}),
       ...(hebrew ? { hebrew } : {}),
     };
