@@ -95,3 +95,43 @@ Deno.test("an English skip line carries the same evidence as measure:links", asy
   assertEquals(line.skipped !== undefined, true);
   assertEquals(line.evidence, measured.class);
 });
+
+const mismatch: Partial<RunDeps> = {
+  fetchEditionDetails: (id) =>
+    Promise.resolve({ simania_id: id, title: "התלקחות", author: "דן אחר" }),
+};
+const runLines = async (over: Partial<RunDeps>) => {
+  const h = harness([mkWork(1)], { ...mismatch, ...over });
+  await main(["--no-cache", "--runs-dir", "memory:ev"], h.deps);
+  return h.lines.map((l) => JSON.parse(l)).filter((l) => l.hardcover_id !== undefined && l.skipped);
+};
+
+Deno.test("author mismatch with a failed evidence lookup is provider_failure", async () => {
+  const [line] = await runLines({
+    nliOriginal: () => Promise.reject(new Error("nli down")),
+    wikidataOriginals: () => Promise.reject(new Error("wd down")),
+  });
+  assertEquals(line.skipped, "provider_failure");
+  assertEquals(line.evidence, undefined);
+  assertEquals(Array.isArray(line.failures) && line.failures.length > 0, true);
+});
+
+Deno.test("author mismatch with a working evidence lookup keeps its evidence", async () => {
+  const [line] = await runLines({});
+  assertEquals(line.skipped, "author_mismatch");
+  assertEquals(typeof line.evidence, "string");
+});
+
+Deno.test("a failed evidence lookup is rechecked and the second result is final", async () => {
+  let calls = 0;
+  const [line, ...rest] = await runLines({
+    nliOriginal: () =>
+      ++calls === 1
+        ? Promise.reject(new Error("nli down"))
+        : Promise.resolve({ title: "Something Else" }),
+    wikidataOriginals: () => Promise.resolve(new Map()),
+  });
+  assertEquals(rest.length, 0);
+  assertEquals(line.skipped, "author_mismatch");
+  assertEquals(typeof line.evidence, "string");
+});

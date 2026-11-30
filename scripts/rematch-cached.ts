@@ -1734,10 +1734,10 @@ async function mainInner(
           }));
           proposal = null;
         } else if (!proposal) {
-          const reason = authorMismatch
-            ? "author_mismatch"
-            : anyFailed
+          const reason = anyFailed
             ? "provider_failure"
+            : authorMismatch
+            ? "author_mismatch"
             : rejected
             ? "rejected"
             : linkedElsewhere
