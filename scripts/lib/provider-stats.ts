@@ -21,6 +21,7 @@ export interface GroupStats {
   s5xx: number;
   errors: number;
   cache_hits: number;
+  stalled: number;
 }
 
 export type ProviderStats = Record<StatGroup, GroupStats>;
@@ -38,6 +39,7 @@ export function newProviderStats(): ProviderStats {
       s5xx: 0,
       errors: 0,
       cache_hits: 0,
+      stalled: 0,
     };
   }
   return stats;
@@ -115,6 +117,56 @@ export function foldCacheHits(
   }
 }
 
+export const STALL_MS = 60_000;
+
+export interface StallOptions {
+  stallMs?: number;
+  /** Receives one JSON line per stalled call; default writes to stderr. */
+  log?: (line: string) => void;
+}
+
+function safeUrl(input: RequestInfo | URL): string {
+  try {
+    const u = new URL(input instanceof Request ? input.url : String(input));
+    return u.origin + u.pathname;
+  } catch {
+    return "";
+  }
+}
+
+/** Observe-only: report each call still open after `stallMs`, once. */
+export function stallGuardFetch(
+  fetchImpl: typeof fetch,
+  stats: ProviderStats,
+  options: StallOptions = {},
+): typeof fetch {
+  const stallMs = options.stallMs ?? STALL_MS;
+  const log = options.log ?? ((l: string) => console.error(l));
+  return ((input: RequestInfo | URL, init?: RequestInit) => {
+    const group = classifyUrl(input);
+    const url = safeUrl(input);
+    const start = Date.now();
+    const timer = setTimeout(() => {
+      stats[group].stalled++;
+      log(JSON.stringify({
+        stalled: {
+          group,
+          url,
+          open_s: Math.round((Date.now() - start) / 1000),
+        },
+      }));
+    }, stallMs);
+    let result: Promise<Response>;
+    try {
+      result = Promise.resolve(fetchImpl(input, init));
+    } catch (error) {
+      clearTimeout(timer);
+      throw error;
+    }
+    return result.finally(() => clearTimeout(timer));
+  }) as typeof fetch;
+}
+
 export function providersLine(stats: ProviderStats): string {
   return JSON.stringify({ providers: stats });
 }
@@ -133,6 +185,7 @@ export interface StatsSession {
 export function statsSession(
   stats: ProviderStats = newProviderStats(),
   now: () => number = Date.now,
+  stall: StallOptions = {},
 ): StatsSession {
   const calls = newCallCounts();
   return {
@@ -140,7 +193,8 @@ export function statsSession(
     calls,
     wrap(base, cache) {
       const counted = statsFetch(base, stats, now);
-      return cache ? callCountFetch(cache(counted), calls) : counted;
+      const outer = cache ? callCountFetch(cache(counted), calls) : counted;
+      return stallGuardFetch(outer, stats, stall);
     },
     line() {
       foldCacheHits(stats, calls);

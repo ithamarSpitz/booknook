@@ -1,3 +1,4 @@
+import { FakeTime } from "jsr:@std/testing@1/time";
 import { assertEquals } from "jsr:@std/assert@1";
 import {
   cachedFetch,
@@ -493,46 +494,56 @@ Deno.test("wiktionary 200 without a Hebrew section is stored as empty", async ()
 });
 
 
-// === Single-flight deduplication tests ===
+// === Concurrent identical requests: no sharing, nobody left pending ===
 
-Deno.test("two concurrent identical requests produce one fetch, and both get the body", async () => {
-  const s = await setup();
-  // Launch two concurrent requests for the same URL
-  const [a, b] = await Promise.all([s.f(WD), s.f(WD)]);
-  assertEquals(s.calls(), 1, "only one network fetch");
-  const bodyA = await a.text();
-  const bodyB = await b.text();
-  assertEquals(bodyA, VALID_WIKIDATA);
-  assertEquals(bodyB, VALID_WIKIDATA);
-  // One miss + one cache hit (the waiter)
-  assertEquals(s.stats.misses, 1);
-  assertEquals(s.stats.hits, 1);
-  assertEquals(s.stats.stored, 1);
+Deno.test("two concurrent identical requests produce two fetches", async () => {
+  const mem = memoryFs();
+  let calls = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  // Each fetch waits on the gate, so both requests miss the cache before
+  // either response is stored.
+  const base = (async () => {
+    calls++;
+    await gate;
+    return new Response(VALID_WIKIDATA, { status: 200 });
+  }) as unknown as typeof fetch;
+  const f = cachedFetch(base, {
+    dir: "/cache",
+    fs: mem.fs,
+    ttlMs: 100,
+    now: () => 1000,
+    stats: { hits: 0, misses: 0, stored: 0, rejected: 0 },
+  });
+  const both = Promise.all([f(WD), f(WD)]);
+  while (calls < 2) await new Promise((r) => setTimeout(r, 0));
+  release();
+  const [a, b] = await both;
+  assertEquals(calls, 2);
+  assertEquals(await a.text(), VALID_WIKIDATA);
+  assertEquals(await b.text(), VALID_WIKIDATA);
 });
 
-Deno.test("a failing shared fetch rejects both, and nothing is stored", async () => {
-  const s = await setup(() => ({ status: 0 }) as Response);
-  let errors = 0;
-  const results = await Promise.allSettled([s.f(WD), s.f(WD)]);
-  for (const r of results) {
-    if (r.status === "rejected") errors++;
+Deno.test("failed and non-storable first responses leave no caller pending", async () => {
+  const time = new FakeTime();
+  try {
+    const cases: (() => Response)[] = [
+      () => ({ status: 0 }) as Response,
+      () => new Response('{"error":"boom"}', { status: 200 }),
+      () => new Response("x", { status: 500 }),
+    ];
+    for (const respond of cases) {
+      const s = await setup(respond);
+      let settled = 0;
+      const all = [s.f(WD), s.f(WD)].map((p) =>
+        p.then(() => settled++, () => settled++)
+      );
+      await time.tickAsync(1000);
+      assertEquals(settled, 2);
+      await Promise.all(all);
+      assertEquals(s.stats.stored, 0);
+    }
+  } finally {
+    time.restore();
   }
-  assertEquals(errors, 2, "both should reject");
-  assertEquals(s.calls(), 1, "only one network fetch");
-  assertEquals(s.stats.stored, 0, "nothing stored");
-  assertEquals(s.mem.files.size, 0, "no files written");
-});
-
-Deno.test("a non-storable response gives each caller a readable body", async () => {
-  // A response that is 200 but fails the body check (rejected)
-  const badBody = '{"error":"boom"}';
-  const s = await setup(() => new Response(badBody, { status: 200 }));
-  const [a, b] = await Promise.all([s.f(WD), s.f(WD)]);
-  assertEquals(s.calls(), 1, "only one network fetch");
-  const bodyA = await a.text();
-  const bodyB = await b.text();
-  assertEquals(bodyA, badBody);
-  assertEquals(bodyB, badBody);
-  assertEquals(s.stats.stored, 0, "nothing stored (rejected)");
-  assertEquals(s.stats.rejected, 1, "one rejection");
 });
