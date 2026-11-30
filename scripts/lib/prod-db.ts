@@ -72,27 +72,104 @@ export function prodDbConfig(dbHost?: string) {
   return { ...PROD_DB, host: dbHost || PROD_DB.host };
 }
 
+const NOT_READ_ONLY = "prod DB connection is not read-only";
+const RECHECK_EVERY = 200;
+
+type PostgresFactory = (options: Record<string, unknown>) => Sql;
+
+async function readOnlyIsOn(sql: Sql): Promise<boolean> {
+  const rows = await sql`show transaction_read_only`;
+  return (rows[0] as Record<string, unknown> | undefined)
+    ?.transaction_read_only === "on";
+}
+
+/**
+ * Wraps `sql` so every top-level call first checks the recorded failure flag
+ * and, every RECHECK_EVERY calls, queues a `show transaction_read_only` ahead
+ * of the caller's query on the same connection (max: 1). A failed re-check
+ * makes the next call throw. Calls are never awaited here, so fragments stay lazy.
+ */
+function guardReadOnly(sql: Sql, state: { failed: boolean }): Sql {
+  let count = 0;
+  const check = () => {
+    if (state.failed) throw new Error(NOT_READ_ONLY);
+    if (++count % RECHECK_EVERY === 0) {
+      readOnlyIsOn(sql).then(
+        (ok) => {
+          if (!ok) state.failed = true;
+        },
+        () => {},
+      );
+    }
+  };
+  // `unsafe` and `begin` are queries too: guard and count them like templates.
+  const guarded = new Map<string | symbol, unknown>();
+  return new Proxy(sql, {
+    apply(target, thisArg, args) {
+      check();
+      return Reflect.apply(target, thisArg, args);
+    },
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      if ((prop === "unsafe" || prop === "begin") && typeof value === "function") {
+        if (!guarded.has(prop)) {
+          guarded.set(prop, (...args: unknown[]) => {
+            check();
+            return Reflect.apply(value, target, args);
+          });
+        }
+        return guarded.get(prop);
+      }
+      return value;
+    },
+  });
+}
+
 export async function openProdDb(
-  { readOnly = true }: { readOnly?: boolean } = {},
+  { readOnly = true, statementTimeoutMs = 60000, postgresFactory, env }: {
+    readOnly?: boolean;
+    statementTimeoutMs?: number;
+    postgresFactory?: PostgresFactory;
+    /** Test hook: skips reading BOOKNOOK_ENV_FILE. */
+    env?: { dbPassword: string; dbHost?: string };
+  } = {},
 ): Promise<Sql> {
-  const { dbPassword, dbHost } = loadOperatorEnv();
-  const sql = postgres({
+  const { dbPassword, dbHost } = env ?? loadOperatorEnv();
+  const state = { failed: false };
+  const options: Record<string, unknown> = {
     ...prodDbConfig(dbHost),
     password: dbPassword,
     ssl: "require",
     max: 1,
-  });
-
+    idle_timeout: 30,
+    max_lifetime: 600,
+    connect_timeout: 15,
+  };
   if (readOnly) {
-    try {
-      await sql`set default_transaction_read_only = on`;
-    } catch (error) {
-      await sql.end();
-      throw error;
-    }
+    options.connection = {
+      default_transaction_read_only: "on",
+      statement_timeout: String(statementTimeoutMs),
+    };
+    options.onparameter = (key: string, value: string) => {
+      if (key === "default_transaction_read_only" && value !== "on") {
+        state.failed = true;
+      }
+    };
+  }
+  const sql = (postgresFactory ??
+    (postgres as unknown as PostgresFactory))(options);
+
+  if (!readOnly) return sql;
+
+  try {
+    if (!(await readOnlyIsOn(sql))) throw new Error(NOT_READ_ONLY);
+    await sql`set default_transaction_read_only = on`;
+  } catch (error) {
+    await sql.end();
+    throw error;
   }
 
-  return sql;
+  return guardReadOnly(sql, state);
 }
 
 /**
