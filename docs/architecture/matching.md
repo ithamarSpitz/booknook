@@ -103,7 +103,7 @@ Before printing a proposal, and again before linking one with `--from ... --appl
 
 `author_books` source: after the other English-side sources give no proposal and no provider failed, `rematch:cached` lists the unlinked Simania books by the work's Hebrew author and reuses `decideMissedTranslation` from `scripts/measure-links.ts`. It bridges each book back through NLI or Wikidata, and an original that matches the English title (similarity of at least 0.6 after the strip) becomes a proposal with `via: "author_books"`. It still passes author agreement and the NLI English-original guard, and `--from ... --apply` accepts these lines. On 2026-11-23, `measure:links --all --sample 400` found 22 confirmed missed translations in its sample that the rematch had not linked, an estimated 97 of 2,971 works.
 
-End-of-run recheck: before printing its summary, `rematch:cached` (English and `--hebrew`) and `measure:links` run every work or edition that ended as a provider failure once more, one at a time, with the same cache. The second result replaces the first, and the summary adds `rechecked: N`.
+End-of-run recheck: before printing its summary, `rematch:cached` (English and `--hebrew`) and `measure:links` run every work or edition that ended as a provider failure once more, through the same `--concurrency` pool, with the same cache. The second result replaces the first, and the summary adds `rechecked: N`.
 
 Duplicate works: when the Hebrew edition found for a work is already linked to another work with the same normalized original title and an agreeing author, `rematch:cached` skips it as `linked_elsewhere` with `duplicate_of: <hardcover_id>`, and `measure:links` classes it `duplicate_work`, counts it in `missed` and lists it in `duplicate_titles`. An edition linked to a work that does not match is classed `linked_other_work`, counted as unknown, because it may be a wrong link.
 
@@ -119,11 +119,27 @@ Work deadline: `rematch:cached --work-timeout <seconds>` (integer 30 to 3600, de
 
 Provider retry: `rematch:cached` and `measure:links` call `setProviderRetry` at start, and only the scripts do, so edge functions keep their behavior. With the policy set, an idempotent provider request (Wikidata, NLI, Wiktionary, Simania) that aborts on its timeout or gets HTTP 5xx is retried once after a pause, with a longer timeout. Hardcover is not retried, and HTTP 429 keeps its own handling.
 
-Response cache: `--cache-dir <dir>` stores provider responses on disk for 7 days, so a rerun or another script reuses them. Only idempotent providers are cached; Hardcover requests are never cached.
+Response cache: `--cache-dir <dir>` moves the on-disk provider cache, so a rerun or another script reuses answers. Expiry, Hardcover caching and `--no-cache` are described under Cache v2 below.
 
 Concurrency: `rematch:cached --concurrency <n>` takes 1 to 4 works at a time. The throttles still allow one request at a time per host, and the output stays in work order, so a run is comparable with a sequential one.
 
 Run health: `npm run check:run-health -- <file>` reads one `rematch:cached` or `measure:links` output and exits 1 with a one-line reason when the output cannot be trusted: no summary line, more than half provider failures, or any Simania HTTP 403. `rematch-measure.yml` runs it after the hebrew job, each English shard and the measure job, so an unusable run is red while the artifact is still uploaded.
+
+S54 additions to `rematch:cached` and `measure:links`:
+
+Provider stats: each run's summary reports per-provider request counts, failures and time, so a slow or failing provider is visible without reading every line.
+
+Streaming output and resume: `--out <file>` writes each result line as it finishes, so a killed run keeps its output. `--resume <file>` continues that file, skipping works already written, and appends to it.
+
+Cache v2: the provider cache is on by default and now also stores Hardcover answers. A body check stores an answer only when it is a real answer for its provider (an error page or truncated body is never cached). Entries expire after 30 days, empty answers after 7. `--no-cache` turns the cache off; `--cache-dir <dir>` moves it.
+
+Matcher version: a short hash of the matcher source (`scripts/rematch-cached.ts`, `scripts/measure-links.ts`, `scripts/lib`, `supabase/functions/_shared`). Every history line records it, so a rule change makes older results count as stale for `--incremental`.
+
+Run history and timing classes: each run appends per-work result lines to `runs/` (see `--runs-dir` / `BOOKNOOK_RUNS_DIR` in the operator runbook). A result that only reflects a timeout or deadline is a timing class; `report:stuck` reports it as `provider_failure`, never as evidence.
+
+English evidence: the English pass records the evidence class for each work (see evidence classes above), so `report:stuck` can show why a work is still unresolved.
+
+Incremental runs: `--incremental` selects only works or editions that have no result under the current matcher version, or whose last result is older than `--max-age-days` (1 to 365), or ended in a provider failure. `--in-use` (English only) keeps only works with a non-dismissed `recommendations` row or a `genre_recommendations` row (the `fallbackPopulationRows` population); shelved works without such a row are not included. An `--in-use` result is labeled as such and is not a total over all cached works. `--incremental` cannot combine with `--from` or `--apply`.
 
 Workflow `.github/workflows/rematch-measure.yml` runs the rematch and measurement on GitHub runners. It is manual (`gh workflow run rematch-measure.yml`) and read-only; it never applies. The jobs run in order: hebrew, then the English shards one at a time, then measure. Results are uploaded as artifacts kept 14 days. It needs the repo secrets `TORIMITOR_DB_PASSWORD`, `HARDCOVER_API_KEY` and `NLI_API_KEY`, plus `TORIMITOR_DB_HOST` if the pooler is used. Applying is still done locally with `--from <file> --apply`, after review.
 

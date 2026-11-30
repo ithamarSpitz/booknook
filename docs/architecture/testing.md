@@ -52,3 +52,16 @@ Before opening the production database, `refresh:all` and the `verify:fallback` 
   - Step 4 (book details) covers each reader's referenced editions whose details were never fetched (`details_at` is null) and also editions still `pending`.
   - `--concurrency N` controls concurrent localization work; `N` must be an integer from 1 through 8 and defaults to 4. One throttle is shared across the entire run, including all readers and concurrent work, and keeps Simania request starts at least one second apart.
   - `--skip-cache <file>` skips English-only recommendation cards and genre rows whose work was checked without failure or a link less than seven days ago. A change to any `.js` file under `public/js` or `.ts` file under `supabase/functions`, including subdirectories, clears all cached entries; skipped genre rows also skip `genre-hint`. Keep this cache file outside the repository. Each reader's summary includes `skipped`, the total skipped cards and genre rows.
+
+## Rematch and measurement runbook
+
+1. Check the Hardcover quota first (`--min-hardcover <n>` guards it; do not use `--force-hardcover` casually).
+2. `npm run bench:rematch` to time a small sample before a long run. It never uses the real runs dir.
+3. Dry run with `--out <file>`, one shard at a time (`--offset` / `--limit`). After a kill, rerun with `--resume <file>`. Use `--no-cache` only to bypass the provider cache deliberately.
+4. `npm run report:stuck` (`--mode english|hebrew|measure`, `--top <n>`) lists works that keep failing and how old their last run is. `no_translator_recorded` is its own group, not fine.
+5. Cadence:
+   - Daily: `rematch:cached --incremental --in-use` plus `rematch:cached --hebrew --incremental` (minutes).
+   - Weekly and after any rule change: the full English pass plus `--hebrew`.
+   - Only the full pass gives the headline missed-rate range over all cached works. An `--in-use` result is labeled as such and is never quoted as the total.
+
+`runs/` holds run history. Choose its location with `--runs-dir <dir>` or `BOOKNOOK_RUNS_DIR`. It is local state and is not committed.
