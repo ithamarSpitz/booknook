@@ -61,7 +61,12 @@ import {
   pendingHosts,
   throttledProviderFetch,
 } from "./lib/provider-throttle.ts";
-import { cachedFetch, type CacheStats } from "./lib/provider-cache.ts";
+import {
+  cachedFetch,
+  type CacheStats,
+  newStats,
+} from "./lib/provider-cache.ts";
+import { cacheDir as resolveCacheDir } from "./lib/run-dirs.ts";
 import { type StatsSession, statsSession } from "./lib/provider-stats.ts";
 import { nliEnglishMismatch } from "./lib/nli-english-mismatch.ts";
 import { decideMissedTranslation } from "./measure-links.ts";
@@ -79,7 +84,7 @@ import {
 } from "./repair-links.ts";
 
 const USAGE =
-  "Usage: rematch:cached [--apply] [--hebrew] [--explain] [--hardcover-id <id>] [--offset <n>] [--limit <n>] [--from <path>] [--cache-dir <dir>] [--min-hardcover <n>] [--force-hardcover] [--concurrency <1-4>] [--work-timeout <30-3600>] [--out <file>] [--resume <file>]";
+  "Usage: rematch:cached [--apply] [--hebrew] [--explain] [--hardcover-id <id>] [--offset <n>] [--limit <n>] [--from <path>] [--cache-dir <dir>] [--no-cache] [--runs-dir <dir>] [--min-hardcover <n>] [--force-hardcover] [--concurrency <1-4>] [--work-timeout <30-3600>] [--out <file>] [--resume <file>]";
 
 const BUDGET_CHECK_EVERY = 50;
 const PROGRESS_EVERY = 25;
@@ -397,6 +402,10 @@ function parseArgs(args: string[]): CliOptions | null {
       if (seconds < 30 || seconds > 3600) return null;
       options.workTimeout = seconds;
       usedTimeout = true;
+    } else if (arg === "--no-cache") {
+      continue;
+    } else if (arg === "--runs-dir") {
+      if (!args[++i]) return null;
     } else if (arg === "--cache-dir") {
       const value = args[++i];
       if (value === undefined || value === "") return null;
@@ -741,10 +750,8 @@ export async function main(
   overrides: Partial<RunDeps> = {},
   observe: { session?: StatsSession; cacheStats?: CacheStats } = {},
 ): Promise<number> {
-  const cacheIndex = args.indexOf("--cache-dir");
-  const cacheDir = cacheIndex >= 0 ? args[cacheIndex + 1] : undefined;
-  const stats: CacheStats = observe.cacheStats ??
-    { hits: 0, misses: 0, stored: 0 };
+  const cacheDir = resolveCacheDir(args, Deno.env);
+  const stats: CacheStats = observe.cacheStats ?? newStats();
   const session = observe.session ?? statsSession();
   const originalFetch = globalThis.fetch;
   globalThis.fetch = session.wrap(

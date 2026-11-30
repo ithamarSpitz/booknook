@@ -16,7 +16,12 @@ import { sameAuthor } from "../supabase/functions/_shared/author-sound.ts";
 import { normalize, similarity } from "../supabase/functions/_shared/utils.ts";
 import { authorAgreesWithWork } from "./lib/rematch.ts";
 import { openProdDb } from "./lib/prod-db.ts";
-import { cachedFetch, type CacheStats } from "./lib/provider-cache.ts";
+import {
+  cachedFetch,
+  type CacheStats,
+  newStats,
+} from "./lib/provider-cache.ts";
+import { cacheDir as resolveCacheDir } from "./lib/run-dirs.ts";
 import { statsSession } from "./lib/provider-stats.ts";
 import { throttledWikimediaFetch } from "./lib/provider-throttle.ts";
 import { newRunId, openRunOut, readResume } from "./lib/run-out.ts";
@@ -690,6 +695,11 @@ function parseArgs(args: string[]): MeasureArgs | null {
       cacheDir = args[++index];
       continue;
     }
+    if (args[index] === "--no-cache") continue;
+    if (args[index] === "--runs-dir" && (args[index + 1] ?? "") !== "") {
+      index++;
+      continue;
+    }
     if (
       (args[index] === "--out" || args[index] === "--resume") &&
       (args[index + 1] ?? "") !== ""
@@ -740,7 +750,7 @@ export async function main(
   const deps = { ...runDefaults, ...suppliedOverrides };
   if (requested === null) {
     deps.error(
-      "Usage: measure-links.ts [--all [--sample <positive integer>]] [--hebrew] [--wrong <positive integer>] [--cache-dir <dir>] [--out <file> | --resume <file>]",
+      "Usage: measure-links.ts [--all [--sample <positive integer>]] [--hebrew] [--wrong <positive integer>] [--cache-dir <dir>] [--no-cache] [--runs-dir <dir>] [--out <file> | --resume <file>]",
     );
     return 2;
   }
@@ -765,9 +775,9 @@ export async function main(
     ? openRunOut(outPath, { runId: resumeRunId ?? newRunId(), mode })
     : null;
   const originalFetch = globalThis.fetch;
-  const cacheStats: CacheStats = { hits: 0, misses: 0, stored: 0 };
+  const cacheStats: CacheStats = newStats();
   const session = statsSession();
-  const cacheDir = requested.cacheDir;
+  const cacheDir = resolveCacheDir(args, Deno.env);
   globalThis.fetch = session.wrap(
     throttledWikimediaFetch(originalFetch),
     cacheDir
@@ -995,7 +1005,7 @@ export async function main(
     runOut?.close();
     await sql?.end();
     globalThis.fetch = originalFetch;
-    if (requested.cacheDir) {
+    if (cacheDir) {
       console.error(JSON.stringify({ cache: cacheStats }));
     }
     console.error(session.line());
