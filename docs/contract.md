@@ -875,6 +875,35 @@ Measured on 2026-11-26 (local DB copy, `rematch:cached --concurrency 4 --cache-d
 - It exits 1 unless `network_clean_in_run1` is 0, `differing` is empty, `compared > 0`, both runs exit 0, and both runs give identical lines for every work whose result is not a timing class.
 - It never accepts `--apply` or `--from`.
 
+**Title rules (S55).** `scripts/lib/title-rules.ts` is one pure, deterministic module (no I/O) that decides whether an English work title and a candidate original title name the same single work. Shared fixtures: `tests/functions/fixtures/title-rules-cases.ts`.
+
+```ts
+type TitleVerdict = "agree" | "differ" | "unknown";
+type TitleRule = "exact" | "subtitle_only" | "numeral" | "omnibus" | "companion" | "shared_prefix" | "not_english" | "similar" | "dissimilar";
+interface TitleContext { siblingTitles?: string[] }  // original_title of other works by the same author
+titleNumbers(title): number[]            // sorted, unique
+looksEnglish(title): boolean
+titleBlock(work, candidate, ctx?): TitleRule | null   // numeral, omnibus, companion or shared_prefix, in that order
+sameOrSubtitle(work, candidate): "exact" | "subtitle_only" | null
+titleVerdict(work, candidate, ctx?): { verdict, rule, score }
+```
+
+Decision order of `titleVerdict` (the first step that fires wins):
+1. `sameOrSubtitle` gives `agree` (`exact` or `subtitle_only`). A subtitle-only tail carries no number, companion phrase or omnibus marker.
+2. `titleBlock` gives `differ`:
+   - `numeral`: the titles carry different numbers (digits, roman numerals, English number words next to a marker word, Hebrew ordinals, Hebrew letter numerals). Same script: the number sets must be equal, so one side with numbers and one without is a conflict. Across scripts it is a conflict only when both sides carry numbers and the sets differ.
+   - `omnibus`: the work title is a box set, omnibus, trilogy, collection, complete series or a "books N-M" range, or it splits on "and" / "&" / "+" into parts that each match a sibling title. An omnibus only matches the same omnibus. Without sibling titles, "X and Y" is never an omnibus.
+   - `companion`: one title has a companion phrase ("history of", "guide to", "art of" and similar) that the other lacks.
+   - `shared_prefix`: the titles share two or more leading words and both remainders are non-empty but dissimilar (similarity < 0.6), as with sibling stories or books of one series.
+3. A candidate that does not look English (non-Latin script, or no English function word) gives `unknown` (`not_english`). A single English word that is not an exact match is therefore `unknown` by design.
+4. Otherwise `agree` (`similar`) when the score is >= 0.6 or every significant work word appears in the candidate, else `differ` (`dissimilar`). `score` is 1 for `exact` / `subtitle_only` and 0 for a block or unknown.
+
+`titleMatches`, `decideMissedTranslation`, `decideWrongLink` and `nliEnglishMismatch` all use these rules (wired in S55-T2 and S55-T3). Callers that match titles use: blocked, then no match; else `sameOrSubtitle`, then match; else their own similarity threshold.
+
+New skip reason `dictionary_unconfirmed` (S55-T3): a dictionary-only proposal is kept only when the NLI original of the edition is `exact` or `subtitle_only` against the work title. Otherwise the work is skipped with this reason. It is final (not a timing class) and is never counted as a fix.
+
+No specific book may appear in code, tests, fixtures, config or the database: no real title, id or author name, and no allow-list or deny-list. Every rule is a general class, and fixtures use invented values.
+
 **Dictionary last resort (S39).** Applies only in `rematch:cached`, and only for a work where every other step gave no proposal and no provider failed.
 - **Scoring.** The candidates are the author's unlinked Hebrew books that the reverse step listed. Each candidate title is scored by Wiktionary glosses of its Hebrew words (`en.wiktionary.org/api/rest_v1/page/definition/<word>`, Hebrew sections only). Each word is also tried without a leading `ה ו ב ל מ ש כ` and without a plural suffix. The score is the share of the English title's content words that appear in the glosses.
 - **Accepting.** A book is proposed only when its score is `>= 0.5` and strictly higher than every other candidate's. It gets `via` `dictionary` and the new `resolve_status` `dictionary`, linked to the work itself.

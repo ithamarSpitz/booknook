@@ -113,8 +113,8 @@ Deno.test("author_books NLI failure is recorded in failures", async () => {
   let nliCalls = 0;
   const hc = {
     id: 11,
-    title: "Catching Fire",
-    cached_contributors: [{ author: { name: "Suzanne Collins" } }],
+    title: "Ember Tide",
+    cached_contributors: [{ author: { name: "Mara Fenwick" } }],
   };
   const deps: Partial<RunDeps> = {
     loadOperatorEnv: (() => ({})) as unknown as RunDeps["loadOperatorEnv"],
@@ -128,15 +128,15 @@ Deno.test("author_books NLI failure is recorded in failures", async () => {
       Promise.resolve([{
         id: "w1",
         hardcover_id: 11,
-        original_title: "Catching Fire",
-        original_authors: ["Suzanne Collins"],
+        original_title: "Ember Tide",
+        original_authors: ["Mara Fenwick"],
       }]),
     authorStore: () => memoryAuthorStore(),
     loadLinkedSimaniaIds: () => Promise.resolve(new Set<number>()),
     loadEdition: () => Promise.resolve(null),
     insertEdition: () => Promise.resolve(),
     wikidataHebrewAuthors: () =>
-      Promise.resolve(new Map([["Suzanne Collins", ["סוזן קולינס"]]])),
+      Promise.resolve(new Map([["Mara Fenwick", ["מרה פנוויק"]]])),
     wikidataOriginals: () => Promise.resolve(new Map()),
     nliOriginal: () =>
       ++nliCalls === 1
@@ -146,7 +146,7 @@ Deno.test("author_books NLI failure is recorded in failures", async () => {
     hebrewHint: () => Promise.resolve(null),
     matchHebrewBook: () => Promise.resolve({ id: 101 }),
     searchBooks: () =>
-      Promise.resolve([{ id: 101, title: "התלקחות", author: "סוזן קולינס" }]),
+      Promise.resolve([{ id: 101, title: "גחלת", author: "מרה פנוויק" }]),
     hebrewAuthorBySound: () => Promise.resolve(null),
     resolveMatch: () =>
       Promise.resolve({
@@ -157,8 +157,8 @@ Deno.test("author_books NLI failure is recorded in failures", async () => {
     fetchEditionDetails: (id) =>
       Promise.resolve({
         simania_id: id,
-        title: "התלקחות",
-        author: "סוזן קולינס",
+        title: "גחלת",
+        author: "מרה פנוויק",
       }),
     sleep: () => Promise.resolve(),
     now: () => new Date(0),

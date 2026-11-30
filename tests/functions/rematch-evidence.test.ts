@@ -4,16 +4,16 @@ import { memoryAuthorStore } from "../../scripts/lib/link-proposal.ts";
 import type { RematchWork } from "../../scripts/lib/rematch.ts";
 import type { HardcoverBook } from "../../supabase/functions/_shared/hardcover.ts";
 
-const mkWork = (id: number, title = "Catching Fire"): RematchWork => ({
+const mkWork = (id: number, title = "Ember Tide"): RematchWork => ({
   id: `w${id}`,
   hardcover_id: id,
   original_title: title,
-  original_authors: ["Suzanne Collins"],
+  original_authors: ["Mara Fenwick"],
 });
-const bookOf = (id: number, title = "Catching Fire"): HardcoverBook => ({
+const bookOf = (id: number, title = "Ember Tide"): HardcoverBook => ({
   id,
   title,
-  cached_contributors: [{ author: { name: "Suzanne Collins" } }],
+  cached_contributors: [{ author: { name: "Mara Fenwick" } }],
 });
 
 function harness(
@@ -38,16 +38,16 @@ function harness(
     loadLinkedWork: () => Promise.resolve(null),
     insertEdition: () => Promise.resolve(),
     wikidataHebrewAuthors: () =>
-      Promise.resolve(new Map([["Suzanne Collins", ["סוזן קולינס"]]])),
+      Promise.resolve(new Map([["Mara Fenwick", ["מרה פנוויק"]]])),
     wikidataOriginals: () => Promise.resolve(new Map()),
     nliOriginal: () => Promise.resolve({ title: "Something Else" }),
     wiktionaryGlosses: () => Promise.resolve([]),
     // The forward hint is the only candidate; the resolver rejects it.
     hebrewHint: () =>
-      Promise.resolve({ title: "התלקחות", author: "סוזן קולינס" }),
+      Promise.resolve({ title: "גחלת", author: "מרה פנוויק" }),
     matchHebrewBook: () => Promise.resolve({ id: 101 }),
     searchBooks: () =>
-      Promise.resolve([{ id: 101, title: "התלקחות", author: "סוזן קולינס" }]),
+      Promise.resolve([{ id: 101, title: "גחלת", author: "מרה פנוויק" }]),
     hebrewAuthorBySound: () => Promise.resolve(null),
     resolveMatch: (_db, edition) => {
       void edition;
@@ -56,8 +56,8 @@ function harness(
     fetchEditionDetails: (id) =>
       Promise.resolve({
         simania_id: id,
-        title: "התלקחות",
-        author: "סוזן קולינס",
+        title: "גחלת",
+        author: "מרה פנוויק",
       }),
     hardcoverBooks: (ids) => Promise.resolve(ids.map((i) => bookOf(i))),
     sleep: () => Promise.resolve(),
@@ -77,7 +77,7 @@ Deno.test("an English skip line carries the same evidence as measure:links", asy
   await main(["--no-cache", "--runs-dir", "memory:ev"], h.deps);
   const line = JSON.parse(h.lines[0]);
   const searchBooks = () =>
-    Promise.resolve([{ id: 101, title: "התלקחות", author: "סוזן קולינס" }]);
+    Promise.resolve([{ id: 101, title: "גחלת", author: "מרה פנוויק" }]);
   const measured = await decideMissedTranslation(
     {
       original_title: works[0].original_title,
@@ -85,7 +85,7 @@ Deno.test("an English skip line carries the same evidence as measure:links", asy
     },
     new Set(),
     {
-      hebrewAuthor: () => Promise.resolve("סוזן קולינס"),
+      hebrewAuthor: () => Promise.resolve("מרה פנוויק"),
       searchBooks: searchBooks as never,
       nliOriginal: () => Promise.resolve({ title: "Something Else" }),
       wikidataOriginal: () => Promise.resolve(null),
@@ -98,7 +98,7 @@ Deno.test("an English skip line carries the same evidence as measure:links", asy
 
 const mismatch: Partial<RunDeps> = {
   fetchEditionDetails: (id) =>
-    Promise.resolve({ simania_id: id, title: "התלקחות", author: "דן אחר" }),
+    Promise.resolve({ simania_id: id, title: "גחלת", author: "דן אחר" }),
 };
 const runLines = async (over: Partial<RunDeps>) => {
   const h = harness([mkWork(1)], { ...mismatch, ...over });

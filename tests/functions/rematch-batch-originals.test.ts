@@ -8,19 +8,19 @@ import {
 const work: RematchWork = {
   id: "w1",
   hardcover_id: 11,
-  original_title: "Catching Fire",
-  original_authors: ["Suzanne Collins"],
+  original_title: "Ember Tide",
+  original_authors: ["Mara Fenwick"],
 };
-const A = "סוזן קולינס";
+const A = "מרה פנוויק";
 const pageBooks = [
-  { id: 1, title: "התלקחות", author: A },
-  { id: 2, title: "משחקי הרעב", author: A },
-  { id: 2, title: "משחקי הרעב", author: A },
+  { id: 1, title: "גחלת", author: A },
+  { id: 2, title: "משחקי הסערה", author: A },
+  { id: 2, title: "משחקי הסערה", author: A },
   { id: 3, title: "no hebrew", author: A },
   { id: 4, title: "ספר אחר", author: "מישהו אחר לגמרי" },
   { id: 5, title: "עוד ספר", author: A },
 ];
-const wd: Record<string, string[]> = { "התלקחות": ["Catching Fire"] };
+const wd: Record<string, string[]> = { "גחלת": ["Ember Tide"] };
 
 function setup(failBatch = false) {
   const log = { batches: [] as string[][], single: [] as string[][] };
@@ -63,7 +63,7 @@ Deno.test("prefetch keeps results and batches once per page", async () => {
   const b = await findCandidates(work, pre.withPrefetch);
   assertEquals(b, a);
   assertEquals(a.candidates, [{ simania_id: 1, via: "reverse" }]);
-  assertEquals(pre.log.batches, [["התלקחות", "משחקי הרעב", "עוד ספר"]]);
+  assertEquals(pre.log.batches, [["גחלת", "משחקי הסערה", "עוד ספר"]]);
   assertEquals(pre.log.single, []);
 });
 
@@ -89,12 +89,12 @@ import { memoryAuthorStore } from "../../scripts/lib/link-proposal.ts";
 
 const hc = {
   id: 11,
-  title: "Catching Fire",
-  cached_contributors: [{ author: { name: "Suzanne Collins" } }],
+  title: "Ember Tide",
+  cached_contributors: [{ author: { name: "Mara Fenwick" } }],
 };
 const cachedBooks = [
-  { id: 101, title: "התלקחות", author: A },
-  { id: 102, title: "משחקי הרעב", author: A },
+  { id: 101, title: "גחלת", author: A },
+  { id: 102, title: "משחקי הסערה", author: A },
 ];
 
 async function runCached(
@@ -115,8 +115,8 @@ async function runCached(
         Array.from({ length: workCount }, (_, i) => ({
           id: `w${i}`,
           hardcover_id: 11 + i,
-          original_title: "Catching Fire",
-          original_authors: ["Suzanne Collins"],
+          original_title: "Ember Tide",
+          original_authors: ["Mara Fenwick"],
         })),
       ),
     authorStore: () => memoryAuthorStore(),
@@ -124,7 +124,7 @@ async function runCached(
     loadEdition: () => Promise.resolve(null),
     insertEdition: () => Promise.resolve(),
     wikidataHebrewAuthors: () =>
-      Promise.resolve(new Map([["Suzanne Collins", [A]]])),
+      Promise.resolve(new Map([["Mara Fenwick", [A]]])),
     wikidataOriginals,
     nliOriginal: () => Promise.resolve(null),
     wiktionaryGlosses: () => Promise.resolve([]),
@@ -140,7 +140,7 @@ async function runCached(
         failures: [],
       }) as unknown as ReturnType<RunDeps["resolveMatch"]>,
     fetchEditionDetails: (id) =>
-      Promise.resolve({ simania_id: id, title: "התלקחות", author: A }),
+      Promise.resolve({ simania_id: id, title: "גחלת", author: A }),
     sleep: () => Promise.resolve(),
     now: () => new Date(0),
     log: (line) => lines.push(line),
@@ -166,8 +166,8 @@ Deno.test("rematch-cached: one batched Wikidata call per page, same results", as
     singles.push(titles);
     return Promise.resolve(wdFor(titles));
   });
-  assertEquals(batched, [["התלקחות", "משחקי הרעב"]]);
-  assertEquals(singles, [["התלקחות"], ["משחקי הרעב"]]);
+  assertEquals(batched, [["גחלת", "משחקי הסערה"]]);
+  assertEquals(singles, [["גחלת"], ["משחקי הסערה"]]);
   assertEquals(a, b);
 });
 
@@ -179,8 +179,8 @@ Deno.test("rematch-cached: batch key ignores titles memoized by an earlier work"
     return Promise.resolve(wdFor(titles));
   }, 2);
   assertEquals(batched, [
-    ["התלקחות", "משחקי הרעב"],
-    ["התלקחות", "משחקי הרעב"],
+    ["גחלת", "משחקי הסערה"],
+    ["גחלת", "משחקי הסערה"],
   ]);
   assertEquals(singles, []);
 });
@@ -195,6 +195,6 @@ Deno.test("rematch-cached: failing batch then failing per-title records the deta
   assertEquals(line.skipped, "provider_failure");
   assertEquals(line.failures, [{ provider: "wikidata", error: "wd boom" }]);
   // Batch attempt first, then the per-title call that records the failure.
-  assertEquals(calls[0], ["התלקחות", "משחקי הרעב"]);
-  assertEquals(calls[1], ["התלקחות"]);
+  assertEquals(calls[0], ["גחלת", "משחקי הסערה"]);
+  assertEquals(calls[1], ["גחלת"]);
 });
