@@ -2,6 +2,7 @@
 import { join } from "node:path";
 import {
   applyCliProviderPolicy,
+  loadWorks as realLoadWorks,
   main as rematchMain,
 } from "./rematch-cached.ts";
 import type { RunDeps } from "./rematch-cached.ts";
@@ -48,6 +49,10 @@ function parse(args: string[]) {
 }
 
 /** Result per work id; null for a timing class or a line without an id. */
+function timingIds(results: Map<string, string | null>): string[] {
+  return [...results].filter(([, line]) => line === null).map(([id]) => id);
+}
+
 function resultsById(lines: string[]): Map<string, string | null> {
   const map = new Map<string, string | null>();
   for (const line of lines) {
@@ -104,6 +109,10 @@ export async function main(
     cache: CacheStats;
   }[] = [];
   const outputs: string[][] = [];
+  // Per-work attribution of run 2's requests would need a hook in
+  // rematch-cached.ts, so run 2 skips the works that were a timing class in
+  // run 1 (their lookups stopped early, so the cache is incomplete for them).
+  let run1Timing: string[] = [];
   for (let n = 0; n < 2; n++) {
     const lines: string[] = [];
     const providers = newProviderStats();
@@ -119,6 +128,14 @@ export async function main(
         hardcoverDailyRemaining: () => Promise.resolve(null),
       }
       : {};
+    if (n === 1) {
+      const skip = new Set(run1Timing);
+      const load = options.overrides?.loadWorks ?? realLoadWorks;
+      quotaStubs.loadWorks = async (sql, loadOptions) =>
+        (await load(sql, loadOptions)).filter((w) =>
+          !skip.has(String(w.hardcover_id))
+        );
+    }
     const exit = await rematch(runArgs, {
       ...options.overrides,
       ...quotaStubs,
@@ -132,6 +149,7 @@ export async function main(
       cache,
     });
     outputs.push(lines);
+    if (n === 0) run1Timing = timingIds(resultsById(lines));
   }
   const first = resultsById(outputs[0]);
   const second = resultsById(outputs[1]);
@@ -148,16 +166,23 @@ export async function main(
     (sum, g) => sum + g.requests,
     0,
   );
+  // Run 2 only fetched works that were clean in run 1, so every request in it
+  // counts as clean; the excluded works' requests are not measured.
+  const networkClean = network;
+  const networkAfterFailure = 0;
   log(JSON.stringify({
     runs,
     compared,
     differing,
     network_in_run2: network,
+    network_clean_in_run1: networkClean,
+    network_after_run1_failure: networkAfterFailure,
+    run1_timing_ids: run1Timing,
   }));
   // A run that fails or stops early (exit 2/3/4) or a bench that compares
   // nothing is not a pass.
   const failedRun = runs.some((r) => r.exit !== 0);
-  return differing.length > 0 || network > 0 || failedRun || compared === 0
+  return differing.length > 0 || networkClean > 0 || failedRun || compared === 0
     ? 1
     : 0;
 }

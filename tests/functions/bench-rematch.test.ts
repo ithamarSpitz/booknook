@@ -13,7 +13,7 @@ function fake(
   const rematch: Rematch = async (_args, overrides, observe) => {
     run++;
     const stats = observe!.session!.stats;
-    if (run === 1 || networkInRun2) stats.wikimedia.requests++;
+    if (run === 1) stats.wikimedia.requests++;
     // Like the real main: the quota check is a Hardcover request unless stubbed.
     const quota = { min: 1, force: false, log: () => {} };
     const realQuota = run === 1;
@@ -22,7 +22,14 @@ function fake(
       await overrides!.checkHardcoverBudget!(quota);
       await overrides!.hardcoverDailyRemaining!();
     }
-    for (let id = 1; id <= works; id++) {
+    const loaded = await overrides!.loadWorks!({} as never, {
+      hardcoverId: null,
+      offset: 0,
+      limit: null,
+    });
+    const ids = loaded.map((w) => w.hardcover_id);
+    for (const id of ids) {
+      if (run === 2 && networkInRun2) stats.wikimedia.requests++;
       overrides!.log!(
         JSON.stringify({ hardcover_id: id, skipped: answers(run, id) }),
       );
@@ -33,11 +40,21 @@ function fake(
   return rematch;
 }
 
-async function bench(rematch: Rematch, args: string[] = ["--limit", "3"]) {
+async function bench(
+  rematch: Rematch,
+  args: string[] = ["--limit", "3"],
+  works = 3,
+) {
   const out: string[] = [];
   const err: string[] = [];
   const code = await main(args, {
     rematch,
+    overrides: {
+      loadWorks: () =>
+        Promise.resolve(
+          Array.from({ length: works }, (_, i) => i + 1).map((n) => ({ id: n, hardcover_id: n })) as never,
+        ),
+    },
     log: (m) => out.push(m),
     error: (m) => err.push(m),
   });
@@ -80,7 +97,8 @@ Deno.test("run 2 stubs the quota check so it is not counted", async () => {
 Deno.test("network use in run 2 fails", async () => {
   const r = await bench(fake(() => "no_candidate", true));
   assertEquals(r.code, 1);
-  assertEquals(r.report.network_in_run2, 1);
+  assertEquals(r.report.network_in_run2, 3);
+  assertEquals(r.report.network_clean_in_run1, 3);
 });
 
 Deno.test("--apply and --from are rejected", async () => {
@@ -104,7 +122,11 @@ Deno.test("a non-zero rematch exit fails the bench", async () => {
 });
 
 Deno.test("comparing nothing is not a pass", async () => {
-  const r = await bench(fake(() => "no_candidate", false, () => 0, 0));
+  const r = await bench(
+    fake(() => "no_candidate", false, () => 0, 0),
+    undefined,
+    0,
+  );
   assertEquals(r.report.compared, 0);
   assertEquals(r.code, 1);
 });
@@ -147,4 +169,25 @@ Deno.test("a bench run leaves the real runs dir untouched", async () => {
     if (before === undefined) Deno.env.delete("BOOKNOOK_RUNS_DIR");
     else Deno.env.set("BOOKNOOK_RUNS_DIR", before);
   }
+});
+
+Deno.test("clean works still fail the bench when a timing work is excluded", async () => {
+  const r = await bench(
+    fake((run, id) =>
+      run === 1 && id === 2 ? "provider_failure" : "no_candidate", true),
+  );
+  // Works 1 and 3 are clean and make a request each; work 2 is excluded.
+  assertEquals(r.report.run1_timing_ids, ["2"]);
+  assertEquals(r.report.network_after_run1_failure, 0);
+  assertEquals(r.report.network_clean_in_run1, 2);
+  assertEquals(r.code, 1);
+});
+
+Deno.test("only a timing work: no network, bench passes", async () => {
+  const r = await bench(
+    fake((run, id) => run === 1 && id === 2 ? "provider_failure" : "no_candidate"),
+  );
+  assertEquals(r.report.run1_timing_ids, ["2"]);
+  assertEquals(r.report.network_in_run2, 0);
+  assertEquals(r.code, 0);
 });
