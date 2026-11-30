@@ -1883,3 +1883,19 @@ sprints:
         stage: 8
         depends_on:
         - S54-T8
+      S54-T10:
+        file: tasks/sprint-54-verify-speed/10-failed-evidence.md
+        stage: 9
+        depends_on:
+        - S54-T9
+      S54-T11:
+        file: tasks/sprint-54-verify-speed/11-bench-metric.md
+        stage: 9
+        depends_on:
+        - S54-T9
+      S54-T12:
+        file: tasks/sprint-54-verify-speed/12-wdqs-lane.md
+        stage: 10
+        depends_on:
+        - S54-T10
+        - S54-T11
