@@ -39,6 +39,8 @@ For every entry of `TITLE_CASES`:
 
 Also assert that the table covers every `TitleRule` value at least once.
 
+**Standing rule:** If the spec conflicts with an existing test, STOP and report. Don't change rules to make a test pass.
+
 # Acceptance criteria
 
 1. The test passes on the merged S55-T2 and S55-T3 code.

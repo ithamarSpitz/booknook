@@ -62,6 +62,8 @@ No specific book may appear in code, tests or config: no real titles (English or
 - A non-English NLI original on an author_books proposal no longer produces `nli_english_mismatch`, while a numeral mismatch does.
 - `tests/functions/nli-english-mismatch.test.ts`: update only the cases whose expected value encoded the old behaviour (non-English or subtitle-only reported as a mismatch), and list each changed case in the report.
 
+**Standing rule:** If the spec conflicts with an existing test, STOP and report. Don't change rules to make a test pass.
+
 # Acceptance criteria
 
 1. The tests pass, existing tests pass (apart from the listed, justified updates), and the HARD RULE check exits 0.

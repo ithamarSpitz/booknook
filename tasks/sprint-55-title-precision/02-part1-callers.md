@@ -11,6 +11,7 @@ allowed_paths:
   - scripts/lib/rematch.ts
   - scripts/measure-links.ts
   - tests/functions/title-rules-part1.test.ts
+  - tests/functions/measure-links.test.ts
   - scripts/lib/title-rules.ts
   - tests/functions/fixtures/title-rules-cases.ts
   - tests/functions/title-rules.test.ts
@@ -59,7 +60,23 @@ Update `tests/functions/fixtures/title-rules-cases.ts` (invented titles only) an
 
 Update the **Title rules (S55)** contract section to state the refined numeral rule.
 
-The existing `tests/functions/measure-links.test.ts` expectation (`agree` for a "<series>: Book One" vs "<series>" wrong-link check) must keep passing **unchanged**. Do not edit that file; it is not in scope. Do not edit `tests/functions/provider-cache.test.ts` either. It has a timing-sensitive test that can fail under machine load: if it fails, rerun the tests once, and report it if it still fails. Never change it.
+## Language uncertainty is unknown, never differ (operator decision A, 2026-12-01)
+
+A multi-word Latin title with no English function word (e.g. an invented two-word sequel title such as "Ember Tide") is `unknown` (step 3, `not_english`), exactly as specified.
+- Do NOT broaden `looksEnglish`. An earlier attempt added "a word ending in -ing counts as English"; that was rejected by review, so do not re-add it or any similar heuristic. `looksEnglish` stays exactly as S55-T1 defined it, and the contract's step 3 is unchanged.
+- **`tests/functions/measure-links.test.ts`, the test "wrong-link decision covers agree, differ and unknown" only.** Rewrite it with invented titles and invented Hebrew title and author (this test currently uses a real book; none may remain), with exactly these four cases:
+  1. work "<Series>: Book One" vs NLI "<Series>" → `agree`;
+  2. the same work vs an invented two-word sequel title without an English function word → `unknown`;
+  3. the same work vs an invented sequel title that contains an English function word (e.g. "The Ember of Dawn") → `differ`;
+  4. NLI original `null` → `unknown`.
+  Change nothing else in that file.
+- **Wrong-link summary (`--wrong`).** Keep the existing fields (`n`, `agree`, `differ`, `unknown`, `differ_titles`) and add:
+  - `wrong_link_unknown` (= `unknown`, its own class);
+  - `wrong_rate_low` = differ / n;
+  - `wrong_rate_high` = (differ + unknown) / n.
+  Both rates are rounded to 4 decimals, and are 0 when n = 0. So unknown counts at the HIGH end of the range and never flatters the low end. Add a test for these fields (fakes), and state them in the contract (**Title rules (S55)** or the S43 measurement paragraph). Do not edit `tests/functions/provider-cache.test.ts` either. It has a timing-sensitive test that can fail under machine load: if it fails, rerun the tests once, and report it if it still fails. Never change it.
+
+**Standing rule:** If the spec conflicts with an existing test, STOP and report. Don't change rules to make a test pass.
 
 ## Changes
 
