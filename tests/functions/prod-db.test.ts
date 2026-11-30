@@ -1,9 +1,10 @@
-import { assertEquals, assertMatch, assertThrows } from "jsr:@std/assert@1";
+import { assertEquals, assertMatch, assertRejects, assertThrows } from "jsr:@std/assert@1";
 import type { Sql } from "npm:postgres@3.4.5";
 import {
   englishOnlyRecommendations,
   linkedEditionsWithWorks,
   loadOperatorEnv,
+  openProdDb,
   prodDbConfig,
   readEnvFile,
   shelvedUnlinkedEditions,
@@ -206,4 +207,160 @@ Deno.test("TORIMITOR_DB_HOST overrides the default host without connecting", asy
     restoreEnv("BOOKNOOK_ENV_FILE", previousFile);
   }
   assertEquals(prodDbConfig().host, "aws-1-eu-central-1.pooler.supabase.com");
+});
+
+// --- openProdDb read-only guarantees (fake postgres factory, no network) ---
+
+type FakeOpts = Record<string, unknown>;
+
+function fakeFactory(initial = "on") {
+  const fake = {
+    options: undefined as FakeOpts | undefined,
+    value: initial,
+    ended: 0,
+    statements: [] as string[],
+  };
+  const factory = (options: FakeOpts): Sql => {
+    fake.options = options;
+    const sql = (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const text = strings.join("?");
+      fake.statements.push(text);
+      if (/show transaction_read_only/.test(text)) {
+        return Promise.resolve([{ transaction_read_only: fake.value }]);
+      }
+      return Promise.resolve(values.length ? [values] : []);
+    };
+    sql.end = () => {
+      fake.ended++;
+      return Promise.resolve();
+    };
+    sql.unsafe = (text: string) => {
+      fake.statements.push(text);
+      if (/show transaction_read_only/.test(text)) {
+        return Promise.resolve([{ transaction_read_only: fake.value }]);
+      }
+      return Promise.resolve([]);
+    };
+    sql.begin = async (fn: (tx: unknown) => unknown) => await fn(sql);
+    return sql as unknown as Sql;
+  };
+  return { fake, factory };
+}
+
+function withDbEnv<T>(run: () => Promise<T>): Promise<T> {
+  return run();
+}
+
+Deno.test("openProdDb readOnly passes per-connection parameters and timeouts", async () => {
+  await withDbEnv(async () => {
+    const { fake, factory } = fakeFactory();
+    await openProdDb({ readOnly: true, postgresFactory: factory, env: { dbPassword: "x" } });
+    const o = fake.options!;
+    assertEquals(
+      (o.connection as Record<string, string>).default_transaction_read_only,
+      "on",
+    );
+    assertEquals((o.connection as Record<string, string>).statement_timeout, "60000");
+    assertEquals(o.idle_timeout, 30);
+    assertEquals(o.max_lifetime, 600);
+    assertEquals(o.connect_timeout, 15);
+  });
+});
+
+Deno.test("openProdDb rejects and ends when the server is not read-only", async () => {
+  await withDbEnv(async () => {
+    const { fake, factory } = fakeFactory("off");
+    await assertRejects(
+      () => openProdDb({ readOnly: true, postgresFactory: factory, env: { dbPassword: "x" } }),
+      Error,
+      "prod DB connection is not read-only",
+    );
+    assertEquals(fake.ended, 1);
+  });
+});
+
+Deno.test("onparameter reporting off makes the next query reject", async () => {
+  await withDbEnv(async () => {
+    const { fake, factory } = fakeFactory();
+    const sql = await openProdDb({ readOnly: true, postgresFactory: factory, env: { dbPassword: "x" } });
+    await sql`select 1`;
+    (fake.options!.onparameter as (k: string, v: string) => void)(
+      "default_transaction_read_only",
+      "off",
+    );
+    await assertRejects(
+      async () => await sql`select 2`,
+      Error,
+      "not read-only",
+    );
+  });
+});
+
+Deno.test("every 200 queries the read-only check re-runs and detects off", async () => {
+  await withDbEnv(async () => {
+    const { fake, factory } = fakeFactory();
+    const sql = await openProdDb({ readOnly: true, postgresFactory: factory, env: { dbPassword: "x" } });
+    const shows = () =>
+      fake.statements.filter((s) => /show transaction_read_only/.test(s)).length;
+    assertEquals(shows(), 1);
+    fake.value = "off";
+    for (let i = 0; i < 199; i++) await sql`select 1`;
+    assertEquals(shows(), 1);
+    await sql`select 1`; // 200th triggers the re-check
+    assertEquals(shows(), 2);
+    await new Promise((r) => setTimeout(r, 0));
+    await assertRejects(
+      async () => await sql`select 1`,
+      Error,
+      "not read-only",
+    );
+  });
+});
+
+Deno.test("readOnly false sets no read-only parameter and runs no check", async () => {
+  await withDbEnv(async () => {
+    const { fake, factory } = fakeFactory("off");
+    const sql = await openProdDb({ readOnly: false, postgresFactory: factory, env: { dbPassword: "x" } });
+    assertEquals(fake.options!.connection, undefined);
+    assertEquals(fake.options!.onparameter, undefined);
+    assertEquals(fake.statements.length, 0);
+    assertEquals(sql.end === undefined, false);
+  });
+});
+
+Deno.test("nested fragments work through the read-only wrapper", async () => {
+  await withDbEnv(async () => {
+    const { factory } = fakeFactory();
+    const sql = await openProdDb({ readOnly: true, postgresFactory: factory, env: { dbPassword: "x" } });
+    const inner = sql`select 1`;
+    const rows = await sql`select * from (${inner}) as t where x = ${5}`;
+    assertEquals(rows.length, 1);
+    await sql.end();
+  });
+});
+
+Deno.test("unsafe and begin are guarded after onparameter reports off", async () => {
+  const { fake, factory } = fakeFactory();
+  const sql = await openProdDb({ readOnly: true, postgresFactory: factory, env: { dbPassword: "x" } });
+  assertEquals(await sql.begin(() => Promise.resolve("ok")), "ok");
+  await sql.unsafe("select 1");
+  (fake.options!.onparameter as (k: string, v: string) => void)(
+    "default_transaction_read_only",
+    "off",
+  );
+  await assertRejects(async () => await sql.unsafe("select 1"), Error, "not read-only");
+  await assertRejects(
+    async () => await sql.begin(() => Promise.resolve("ok")),
+    Error,
+    "not read-only",
+  );
+});
+
+Deno.test("unsafe calls count toward the 200-query re-check", async () => {
+  const { fake, factory } = fakeFactory();
+  const sql = await openProdDb({ readOnly: true, postgresFactory: factory, env: { dbPassword: "x" } });
+  fake.value = "off";
+  for (let i = 0; i < 200; i++) await sql.unsafe("select 1");
+  await new Promise((r) => setTimeout(r, 0));
+  await assertRejects(async () => await sql.unsafe("select 1"), Error, "not read-only");
 });
