@@ -1909,3 +1909,8 @@ sprints:
         stage: 11
         depends_on:
         - S54-T12
+      S54-T16:
+        file: tasks/sprint-54-verify-speed/16-db-readonly-per-query.md
+        stage: 13
+        depends_on:
+        - S54-T13
