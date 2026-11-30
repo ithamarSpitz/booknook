@@ -35,6 +35,8 @@ export type RematchDeps = {
     offset: number,
   ): Promise<SimaniaBook[]>;
   originals(title: string, hebrewAuthor: string): Promise<string[]>;
+  /** Optional: warm Wikidata answers for a page's eligible titles in one call. */
+  prefetchOriginals?(titles: string[]): Promise<void>;
   linkedSimaniaIds: Set<number>;
 };
 
@@ -134,6 +136,25 @@ export async function findCandidates(
       const q = searchQuery(name);
       for (let offset = 0; offset <= MAX_OFFSET; offset += PAGE) {
         const page = await deps.searchBooks(q, PAGE, offset);
+        if (deps.prefetchOriginals) {
+          const titles: string[] = [];
+          const pageSeen = new Set<number>();
+          let n = checked;
+          for (const book of page) {
+            if (n >= MAX_BOOKS) break;
+            const id = bookId(book);
+            if (
+              id == null || deps.linkedSimaniaIds.has(id) || seen.has(id) ||
+              pageSeen.has(id) ||
+              !/[א-ת]/u.test(book.title ?? "") ||
+              similarity(name, book.author) < AUTHOR_SCORE
+            ) continue;
+            pageSeen.add(id);
+            n++;
+            titles.push(book.title);
+          }
+          if (titles.length > 0) await deps.prefetchOriginals(titles);
+        }
         for (const book of page) {
           if (checked >= MAX_BOOKS) break;
           const id = bookId(book);
