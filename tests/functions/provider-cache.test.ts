@@ -491,3 +491,48 @@ Deno.test("wiktionary 200 without a Hebrew section is stored as empty", async ()
   assertEquals(await entry('{"he":[]}'), true);
   assertEquals(await entry('{"he":[{"definitions":[{"definition":"eye"}]}]}'), false);
 });
+
+
+// === Single-flight deduplication tests ===
+
+Deno.test("two concurrent identical requests produce one fetch, and both get the body", async () => {
+  const s = await setup();
+  // Launch two concurrent requests for the same URL
+  const [a, b] = await Promise.all([s.f(WD), s.f(WD)]);
+  assertEquals(s.calls(), 1, "only one network fetch");
+  const bodyA = await a.text();
+  const bodyB = await b.text();
+  assertEquals(bodyA, VALID_WIKIDATA);
+  assertEquals(bodyB, VALID_WIKIDATA);
+  // One miss + one cache hit (the waiter)
+  assertEquals(s.stats.misses, 1);
+  assertEquals(s.stats.hits, 1);
+  assertEquals(s.stats.stored, 1);
+});
+
+Deno.test("a failing shared fetch rejects both, and nothing is stored", async () => {
+  const s = await setup(() => ({ status: 0 }) as Response);
+  let errors = 0;
+  const results = await Promise.allSettled([s.f(WD), s.f(WD)]);
+  for (const r of results) {
+    if (r.status === "rejected") errors++;
+  }
+  assertEquals(errors, 2, "both should reject");
+  assertEquals(s.calls(), 1, "only one network fetch");
+  assertEquals(s.stats.stored, 0, "nothing stored");
+  assertEquals(s.mem.files.size, 0, "no files written");
+});
+
+Deno.test("a non-storable response gives each caller a readable body", async () => {
+  // A response that is 200 but fails the body check (rejected)
+  const badBody = '{"error":"boom"}';
+  const s = await setup(() => new Response(badBody, { status: 200 }));
+  const [a, b] = await Promise.all([s.f(WD), s.f(WD)]);
+  assertEquals(s.calls(), 1, "only one network fetch");
+  const bodyA = await a.text();
+  const bodyB = await b.text();
+  assertEquals(bodyA, badBody);
+  assertEquals(bodyB, badBody);
+  assertEquals(s.stats.stored, 0, "nothing stored (rejected)");
+  assertEquals(s.stats.rejected, 1, "one rejection");
+});
