@@ -1,12 +1,12 @@
 ---
 id: S54-T13
-stage: 11
+stage: 12
 model_class: worker
 timeout_minutes: 60
 review: true
 allow_protected: true
 depends_on:
-  - S54-T12
+  - S54-T14
 allowed_paths:
   - scripts/lib/provider-cache.ts
   - scripts/lib/provider-stats.ts
