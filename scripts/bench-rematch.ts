@@ -11,7 +11,7 @@ import { cacheDir as resolveCacheDir } from "./lib/run-dirs.ts";
 import type { CacheStats } from "./lib/provider-cache.ts";
 
 const USAGE =
-  "Usage: bench-rematch.ts [--limit <positive integer>] [--concurrency <1-4>] [--cache-dir <dir>] (--apply and --from are not allowed)";
+  "Usage: bench-rematch.ts [--limit <positive integer>] [--concurrency <1-4>] [--cache-dir <dir>] [--runs-dir <dir>] (--apply and --from are not allowed; history never goes to the real runs dir)";
 
 type RematchMain = (
   args: string[],
@@ -31,7 +31,7 @@ export interface BenchOptions {
 }
 
 function parse(args: string[]) {
-  const out = { limit: 50, concurrency: 4, cacheDir: "" };
+  const out = { limit: 50, concurrency: 4, cacheDir: "", runsDir: "" };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const value = args[i + 1];
@@ -40,6 +40,7 @@ function parse(args: string[]) {
     } else if (arg === "--concurrency" && value && /^[1-4]$/.test(value)) {
       out.concurrency = Number(value);
     } else if (arg === "--cache-dir" && value) out.cacheDir = value;
+    else if (arg === "--runs-dir" && value) out.runsDir = value;
     else return null;
     i++;
   }
@@ -91,6 +92,10 @@ export async function main(
     String(parsed.concurrency),
     "--cache-dir",
     cacheDir,
+    // Bench runs are measurements: their history goes to a bench-only runs
+    // dir, never to the real runs/ that --incremental and report:stuck read.
+    "--runs-dir",
+    parsed.runsDir || join(cacheDir, "bench-runs"),
   ];
   const runs: {
     wall_s: number;

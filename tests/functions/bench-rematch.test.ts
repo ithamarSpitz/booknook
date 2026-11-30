@@ -108,3 +108,43 @@ Deno.test("comparing nothing is not a pass", async () => {
   assertEquals(r.report.compared, 0);
   assertEquals(r.code, 1);
 });
+
+Deno.test("a bench run leaves the real runs dir untouched", async () => {
+  const { memoryFiles } = await import("../../scripts/lib/run-out.ts");
+  const { runsDir } = await import("../../scripts/lib/run-dirs.ts");
+  const { appendHistory } = await import("../../scripts/lib/run-history.ts");
+  const before = Deno.env.get("BOOKNOOK_RUNS_DIR");
+  Deno.env.set("BOOKNOOK_RUNS_DIR", "memory:real-runs");
+  const seen: string[][] = [];
+  try {
+    const inner = fake(() => "no_candidate");
+    // Like the real main: history goes to runsDir(args, env).
+    const rematch: Rematch = async (args, overrides, observe) => {
+      seen.push(args);
+      appendHistory(runsDir(args, Deno.env), {
+        run_id: "r", run_at: "t", mode: "english", matcher_version: "m",
+        key: "w1", result: "no_candidate", timing: false,
+        rechecked: false,
+      } as Parameters<typeof appendHistory>[1]);
+      return await inner(args, overrides, observe);
+    };
+    const r = await bench(rematch, [
+      "--limit", "3", "--cache-dir", "memory:bench-cache",
+    ]);
+    assertEquals(r.code, 0);
+    assertEquals(seen.length, 2);
+    for (const args of seen) {
+      const dir = args[args.indexOf("--runs-dir") + 1];
+      assertEquals(dir, "memory:bench-cache/bench-runs");
+    }
+    const keys = [...memoryFiles.keys()];
+    assertEquals(keys.filter((k) => k.startsWith("memory:real-runs")), []);
+    assertEquals(
+      keys.some((k) => k.startsWith("memory:bench-cache/bench-runs/history.jsonl")),
+      true,
+    );
+  } finally {
+    if (before === undefined) Deno.env.delete("BOOKNOOK_RUNS_DIR");
+    else Deno.env.set("BOOKNOOK_RUNS_DIR", before);
+  }
+});
