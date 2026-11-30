@@ -66,10 +66,15 @@ import {
   type CacheStats,
   newStats,
 } from "./lib/provider-cache.ts";
-import { cacheDir as resolveCacheDir } from "./lib/run-dirs.ts";
+import { cacheDir as resolveCacheDir, runsDir } from "./lib/run-dirs.ts";
+import { matcherVersion } from "./lib/matcher-version.ts";
+import { historyRecorder, resultOfLines } from "./lib/run-history.ts";
 import { type StatsSession, statsSession } from "./lib/provider-stats.ts";
 import { nliEnglishMismatch } from "./lib/nli-english-mismatch.ts";
-import { decideMissedTranslation } from "./measure-links.ts";
+import {
+  decideMissedTranslation,
+  type EvidenceClass,
+} from "./measure-links.ts";
 import {
   newRunId,
   openRunOut,
@@ -761,7 +766,7 @@ export async function main(
       : undefined,
   );
   try {
-    return await mainInner(args, overrides);
+    return await mainInner(args, overrides, session);
   } finally {
     globalThis.fetch = originalFetch;
     if (cacheDir) console.error(JSON.stringify({ cache: stats }));
@@ -772,7 +777,9 @@ export async function main(
 async function mainInner(
   args: string[],
   overrides: Partial<RunDeps>,
+  session: StatsSession = statsSession(),
 ): Promise<number> {
+  const startedAt = new Date().toISOString();
   const deps = { ...runDefaults, ...overrides };
   deps.hebrewAuthorBySound = overrides.hebrewAuthorBySound ??
     ((englishName) => hebrewAuthorBySound(englishName, deps.searchBooks));
@@ -808,9 +815,23 @@ async function mainInner(
 
   deps.loadOperatorEnv();
   const sql = await deps.openProdDb({ readOnly: !options.apply });
-  const runOut = outPath !== null
-    ? openRunOut(outPath, { runId: resumeState?.run_id ?? newRunId(), mode })
+  const runId = resumeState?.run_id ?? newRunId();
+  const runOut = outPath !== null ? openRunOut(outPath, { runId, mode }) : null;
+  // A dry run writes history; --from and --apply runs write neither file.
+  const history = !options.apply && options.from === null
+    ? historyRecorder(runsDir(args, Deno.env), {
+      runId,
+      mode: options.hebrew ? "hebrew" : "english",
+      startedAt,
+      matcherVersion: () => matcherVersion(),
+    })
     : null;
+  const finishRun = (summary: unknown) =>
+    history?.finish({
+      args,
+      summary,
+      providers: JSON.parse(session.line()).providers,
+    });
   try {
     if (options.from !== null) return await runFromFile(deps, sql, options);
     if (options.hebrew) {
@@ -993,6 +1014,20 @@ async function mainInner(
         };
       };
       const failedEditions: number[] = [];
+      const heldLines = new Map<number, string[]>();
+      const recordEdition = (
+        index: number,
+        lines: string[],
+        rechecked: boolean,
+      ) => {
+        const edition = editions[index];
+        history?.add(edition.simania_id, resultOfLines(lines), {
+          title: edition.title,
+          author: edition.author,
+          has_translator: (edition.translator ?? "").trim() !== "",
+          rechecked,
+        });
+      };
       let resumed = 0;
       for (let index = 0; index < editions.length; index++) {
         const edition = editions[index];
@@ -1004,6 +1039,8 @@ async function mainInner(
         processed++;
         const { failed: failedEdition, lines } = await runEdition(edition);
         runOut?.write(index, lines);
+        if (failedEdition) heldLines.set(index, lines);
+        else recordEdition(index, lines, false);
         outputs.push({ lines, held: failedEdition });
         if (failedEdition) failedEditions.push(index);
         flushOutputs();
@@ -1022,6 +1059,7 @@ async function mainInner(
               min: options.minHardcover,
               works: processed,
             }));
+            for (const [i, held] of heldLines) recordEdition(i, held, false);
             return 4;
           }
         }
@@ -1034,19 +1072,23 @@ async function mainInner(
         if (skipped.provider_failure === 0) delete skipped.provider_failure;
         const again = await runEdition(editions[index]);
         runOut?.write(index, again.lines, true);
+        heldLines.delete(index);
+        recordEdition(index, again.lines, true);
         outputs[index] = { lines: again.lines, held: false };
       });
       for (const output of outputs) output.held = false;
       flushOutputs();
 
-      deps.log(JSON.stringify({
+      const summary = {
         works: processed,
         proposals,
         linked: 0,
         skipped,
         ...(rechecked > 0 ? { rechecked } : {}),
         ...(resumeState ? { resumed } : {}),
-      }));
+      };
+      deps.log(JSON.stringify(summary));
+      finishRun(summary);
       return 0;
     }
     const works = await deps.loadWorks(sql, options);
@@ -1304,6 +1346,7 @@ async function mainInner(
         title: work.original_title,
       };
       const failures: ProviderFailure[] = [];
+      let evidence: EvidenceClass | null = null;
       const rememberFailure = (provider: FailureProvider, error: unknown) => {
         failures.push(failureDetail(provider, error));
       };
@@ -1529,6 +1572,7 @@ async function mainInner(
             { withBook: true },
           );
           if (decision.failed) anyFailed = true;
+          else evidence = decision.class;
           if (decision.book) {
             const loaded = await candidateEdition(decision.book.simania_id);
             const knownNames = loaded
@@ -1592,6 +1636,7 @@ async function mainInner(
           lines.push(JSON.stringify({
             ...base,
             skipped: reason,
+            ...(evidence && reason !== "provider_failure" ? { evidence } : {}),
             ...(reason === "provider_failure" ? { failures } : {}),
             ...(reason === "linked_elsewhere" && duplicateOf !== null
               ? { duplicate_of: duplicateOf }
@@ -1732,6 +1777,15 @@ async function mainInner(
         // A started-but-unfinished gap stops the loop; later ones wait.
       }
     };
+    const heldLines = new Map<number, string[]>();
+    const recordWork = (index: number, lines: string[], rechecked: boolean) => {
+      const work = works[index];
+      history?.add(work.id, resultOfLines(lines), {
+        title: work.original_title,
+        author: work.original_authors?.[0],
+        rechecked,
+      });
+    };
     let resumed = 0;
     const worker = async () => {
       while (!stop && nextWork < works.length) {
@@ -1747,6 +1801,8 @@ async function mainInner(
         try {
           if (await runWork(works[index], lines)) held.add(index);
           runOut?.write(index, lines);
+          if (held.has(index)) heldLines.set(index, lines.slice());
+          else recordWork(index, lines, false);
         } finally {
           buffers[index] = lines;
           flush();
@@ -1796,6 +1852,8 @@ async function mainInner(
             const lines: string[] = [];
             await runWork(works[index], lines);
             runOut?.write(index, lines, true);
+            heldLines.delete(index);
+            recordWork(index, lines, true);
             buffers[index] = lines;
           },
         );
@@ -1805,6 +1863,8 @@ async function mainInner(
         throw error;
       }
     }
+    // Held works that were not rechecked keep their first result.
+    for (const [index, first] of heldLines) recordWork(index, first, false);
     held.clear();
     flush();
     if (rejected) throw (rejected as PromiseRejectedResult).reason;
@@ -1818,14 +1878,16 @@ async function mainInner(
       return 4;
     }
 
-    deps.log(JSON.stringify({
+    const summary = {
       works: processed,
       proposals,
       linked,
       skipped,
       ...(rechecked > 0 ? { rechecked } : {}),
       ...(resumeState ? { resumed } : {}),
-    }));
+    };
+    deps.log(JSON.stringify(summary));
+    finishRun(summary);
     return failed ? 1 : 0;
   } finally {
     runOut?.close();

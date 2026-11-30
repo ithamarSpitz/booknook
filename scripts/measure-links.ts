@@ -25,6 +25,9 @@ import { cacheDir as resolveCacheDir } from "./lib/run-dirs.ts";
 import { statsSession } from "./lib/provider-stats.ts";
 import { throttledWikimediaFetch } from "./lib/provider-throttle.ts";
 import { newRunId, openRunOut, readResume } from "./lib/run-out.ts";
+import { historyRecorder } from "./lib/run-history.ts";
+import { matcherVersion } from "./lib/matcher-version.ts";
+import { runsDir } from "./lib/run-dirs.ts";
 
 export interface InUseWork {
   id: string;
@@ -771,9 +774,17 @@ export async function main(
     }
   }
   const outPath = requested.resume ?? requested.out;
+  const runId = resumeRunId ?? newRunId();
+  const startedAt = new Date().toISOString();
   const runOut = outPath !== undefined
-    ? openRunOut(outPath, { runId: resumeRunId ?? newRunId(), mode })
+    ? openRunOut(outPath, { runId, mode })
     : null;
+  const history = historyRecorder(runsDir(args, Deno.env), {
+    runId,
+    mode: "measure",
+    startedAt,
+    matcherVersion: () => matcherVersion(),
+  });
   const originalFetch = globalThis.fetch;
   const cacheStats: CacheStats = newStats();
   const session = statsSession();
@@ -806,6 +817,18 @@ export async function main(
         class: decision.class,
       }),
     ];
+    const record = (
+      index: number,
+      decision: UnlinkedWorkDecision,
+      rechecked: boolean,
+    ) => {
+      const work = checkedUnlinked[index];
+      history.add(work.id, { result: decision.class }, {
+        title: work.original_title,
+        author: work.original_authors?.[0],
+        rechecked,
+      });
+    };
     let resumed = 0;
     // Deliberately sequential: providers and the Wikimedia throttle get one work at a time.
     for (let index = 0; index < checkedUnlinked.length; index++) {
@@ -821,6 +844,8 @@ export async function main(
       );
       results.push(decision);
       runOut?.write(index, workLine(index, decision));
+      // A failed work is written once, after its recheck.
+      if (decision.class !== "failed") record(index, decision, false);
     }
     // End-of-run recheck: failed works run once more, one at a time.
     let rechecked = 0;
@@ -834,6 +859,7 @@ export async function main(
       );
       results[index] = decision;
       runOut?.write(index, workLine(index, decision), true);
+      record(index, decision, true);
     }
     const classCounts: Record<UnlinkedWorkClass, number> = {
       missed: 0,
@@ -995,11 +1021,17 @@ export async function main(
         missed_titles: missedTitles,
         ...classification,
       };
-    deps.log(JSON.stringify({
+    const summary = {
       ...measurement,
       ...(wrongSample ? { wrong_sample: wrongSample } : {}),
       ...(hebrew ? { hebrew } : {}),
-    }));
+    };
+    deps.log(JSON.stringify(summary));
+    history.finish({
+      args,
+      summary,
+      providers: JSON.parse(session.line()).providers,
+    });
     return 0;
   } finally {
     runOut?.close();
