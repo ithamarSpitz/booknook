@@ -58,12 +58,11 @@ copilot:
 providers:
   # agy last-but-one until the harness lets it explore (exact allow rules deny ls/Get-ChildItem,
   # which burns attempts; harness report items 11-13).
-  # 2026-11-30 S54-T8 only (docs, little exploring): agy first to save Claude quota. Restore codex, claude, copilot, agy, cursor after T8.
   priority:
-    - agy
     - codex
     - claude
     - copilot
+    - agy
     - cursor
 
 codex:
