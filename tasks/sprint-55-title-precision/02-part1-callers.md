@@ -4,13 +4,17 @@ stage: 2
 model_class: hard_worker
 timeout_minutes: 60
 review: true
-allow_protected: false
+allow_protected: true
 depends_on:
   - S55-T1
 allowed_paths:
   - scripts/lib/rematch.ts
   - scripts/measure-links.ts
   - tests/functions/title-rules-part1.test.ts
+  - scripts/lib/title-rules.ts
+  - tests/functions/fixtures/title-rules-cases.ts
+  - tests/functions/title-rules.test.ts
+  - docs/contract.md
 context:
   - contract
   - architecture.matching
@@ -29,6 +33,33 @@ Use `scripts/lib/title-rules.ts` (S55-T1, see **Title rules (S55)** in the contr
 ## HARD RULE (acceptance criterion)
 
 No specific book may appear in code, tests or config: no real titles (English or Hebrew), no Simania or Hardcover ids, no author names, no allow-lists or deny-lists. Fixtures are invented, with the same shape as the real cases. `python3 /home/ubuntu/operator/s55-check-diff.py` must exit 0; a FAIL line is blocking.
+
+## Planner change to the numeral rule (operator decision, 2026-12-01)
+
+> "A number that appears ONLY in the subtitle tail of one title, while the other title has no number at all, is a series-position marker and does NOT block. The subtitle-only rule wins → AGREE. The numeral rule blocks only when (a) both titles carry numbers and they differ (Henry IV vs Henry V), or (b) the number is in the main title of one side. The companion rule (6) still catches 'X: The History of Y, Part One', because it fires on the companion phrase, not the number."
+
+Apply it in `scripts/lib/title-rules.ts`:
+- **Main and tail.** Main part = the text before the first `:`, `,`, ` - `, ` – ` or `(`; tail = the rest.
+- **Numeral rule, same script.**
+  - Conflict when both titles carry numbers and the sets differ.
+  - Conflict when exactly one side carries numbers and at least one of them is in its main part.
+  - A number only in the tail of one side, with no number at all on the other side, is not a conflict.
+- **Numeral rule, across scripts:** unchanged. A conflict only when both sides carry numbers and they differ.
+- **`sameOrSubtitle`.** A tail whose only extra content is such a series-position number (with or without a marker word: "Book One", "Volume 2", "#3", "Part Two") no longer prevents `subtitle_only`, provided the other side has no number. A companion phrase or an omnibus marker in the tail still prevents it.
+
+Update `tests/functions/fixtures/title-rules-cases.ts` (invented titles only) and `title-rules.test.ts`:
+- **change** the existing "part one vs no number" style case: a work "Alder Crown: Book One" against a candidate "Alder Crown" is now `match: true`, `verdict: agree`, `rule: subtitle_only`;
+- **add:** "Alder Crown: Book One" vs "Alder Crown: Book Two" → rejected, differ, numeral;
+- **add:** "Queen Mara IV" vs "Queen Mara" (number in the main title) → rejected, differ, numeral;
+- **keep:** a companion title with a part number in its tail vs its subject → rejected, differ, companion.
+- **expected side effects on existing cases:**
+  - "part one vs no number" ("<X>, Part One" vs "<X>") becomes `match: true`, `agree`, `subtitle_only`. That is the change above.
+  - "omnibus by range" ("<X>, Books 1-3" vs "<X>") stays rejected and differ, but its rule becomes `omnibus`, because the numeral rule no longer fires on a tail-only number.
+  - Cases with a number in the main title (e.g. "<X> II" vs "<X>") are unchanged.
+
+Update the **Title rules (S55)** contract section to state the refined numeral rule.
+
+The existing `tests/functions/measure-links.test.ts` expectation (`agree` for a "<series>: Book One" vs "<series>" wrong-link check) must keep passing **unchanged**. Do not edit that file; it is not in scope. Do not edit `tests/functions/provider-cache.test.ts` either. It has a timing-sensitive test that can fail under machine load: if it fails, rerun the tests once, and report it if it still fails. Never change it.
 
 ## Changes
 
