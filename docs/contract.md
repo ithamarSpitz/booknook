@@ -868,9 +868,9 @@ Measured on 2026-11-26 (local DB copy, `rematch:cached --concurrency 4 --cache-d
 `--in-use` (English only) keeps only works with a non-dismissed `recommendations` row or a `genre_recommendations` row, the same population as `fallbackPopulationRows` in `scripts/lib/prod-db.ts`; it combines with `--incremental`. It prints `{"incremental":{"selected":n,"total":n,"why":{"new":n,"timing":n,"matcher":n,"age":n}}}` to stderr. Without the flag, nothing changes.
 
 **Bench (S54).** `npm run bench:rematch -- --limit <n> (default 50)` runs the English dry run twice in-process on the first n works, with one cache:
-- Run 1 may use the network. Run 2 must be served from the cache only: any network request in run 2 is a failure.
-- It prints the wall time, provider stats and cache stats for each run.
-- It exits 1 unless both runs give identical lines for every work whose result is not a timing class.
+- Run 1 may use the network. A work that ended in a timing class in run 1 stopped its lookup early, so part of it was never cached. Run 2 therefore skips those works (via `loadWorks`) and must be served from the cache only for the rest.
+- It prints the wall time, provider stats and cache stats for each run, plus `network_in_run2` (total provider requests in run 2), `network_clean_in_run1` (requests for works that were clean in run 1; here equal to the total, because run 2 only runs clean works), `network_after_run1_failure` (informational; always 0, because those works are not run in run 2) and `run1_timing_ids` (the excluded work ids).
+- It exits 1 unless `network_clean_in_run1` is 0, `differing` is empty, `compared > 0`, both runs exit 0, and both runs give identical lines for every work whose result is not a timing class.
 - It never accepts `--apply` or `--from`.
 
 **Dictionary last resort (S39).** Applies only in `rematch:cached`, and only for a work where every other step gave no proposal and no provider failed.
