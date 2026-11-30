@@ -11,7 +11,7 @@ import {
 
 const WORK = {
   id: "w1",
-  original_title: "The Strange Case of Dr. Jekyll and Mr. Hyde",
+  original_title: "The Odd Affair of Dr. Pell and Mr. Voss",
   original_authors: ["Robert Louis Stevenson"],
 };
 const HE_AUTHOR = "רוברט לואיס סטיבנסון";
@@ -103,7 +103,7 @@ Deno.test("duplicate_work versus linked_other_work", async () => {
       WORK,
       linkedTo({
         id: "2332122",
-        original_title: "The Strange Case of Dr Jekyll and Mr Hyde",
+        original_title: "The Odd Affair of Dr Pell and Mr Voss",
         original_authors: ["Robert Louis Stevenson"],
       }),
     ),

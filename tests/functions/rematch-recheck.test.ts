@@ -4,16 +4,16 @@ import { memoryAuthorStore } from "../../scripts/lib/link-proposal.ts";
 import type { RematchWork } from "../../scripts/lib/rematch.ts";
 import type { HardcoverBook } from "../../supabase/functions/_shared/hardcover.ts";
 
-const mkWork = (id: number, title = "Catching Fire"): RematchWork => ({
+const mkWork = (id: number, title = "Ember Tide"): RematchWork => ({
   id: `w${id}`,
   hardcover_id: id,
   original_title: title,
-  original_authors: ["Suzanne Collins"],
+  original_authors: ["Mara Fenwick"],
 });
-const bookOf = (id: number, title = "Catching Fire"): HardcoverBook => ({
+const bookOf = (id: number, title = "Ember Tide"): HardcoverBook => ({
   id,
   title,
-  cached_contributors: [{ author: { name: "Suzanne Collins" } }],
+  cached_contributors: [{ author: { name: "Mara Fenwick" } }],
 });
 
 type Resolve = (id: number, call: number) => "fail" | "reject" | "ok";
@@ -40,23 +40,23 @@ function harness(
     loadLinkedWork: () => Promise.resolve(null),
     insertEdition: () => Promise.resolve(),
     wikidataHebrewAuthors: () =>
-      Promise.resolve(new Map([["Suzanne Collins", ["סוזן קולינס"]]])),
+      Promise.resolve(new Map([["Mara Fenwick", ["מרה פנוויק"]]])),
     wikidataOriginals: () => Promise.resolve(new Map()),
-    nliOriginal: (_title, _author) => Promise.resolve({ title: "Catching Fire" }),
+    nliOriginal: (_title, _author) => Promise.resolve({ title: "Ember Tide" }),
     wiktionaryGlosses: () => Promise.resolve([]),
     // The forward hint is the only candidate; the resolver rejects it.
     hebrewHint: () =>
-      Promise.resolve({ title: "התלקחות", author: "סוזן קולינס" }),
+      Promise.resolve({ title: "גחלת", author: "מרה פנוויק" }),
     matchHebrewBook: () => Promise.resolve({ id: 101 }),
     searchBooks: () =>
-      Promise.resolve([{ id: 101, title: "התלקחות", author: "סוזן קולינס" }]),
+      Promise.resolve([{ id: 101, title: "גחלת", author: "מרה פנוויק" }]),
     hebrewAuthorBySound: () => Promise.resolve(null),
     resolveMatch: (_db, edition) => {
       void edition;
       return Promise.resolve({ found: null, failed: false, failures: [] });
     },
     fetchEditionDetails: (id) =>
-      Promise.resolve({ simania_id: id, title: "התלקחות", author: "סוזן קולינס" }),
+      Promise.resolve({ simania_id: id, title: "גחלת", author: "מרה פנוויק" }),
     hardcoverBooks: (ids) => Promise.resolve(ids.map((i) => bookOf(i))),
     sleep: () => Promise.resolve(),
     now: () => new Date(0),
@@ -72,12 +72,12 @@ function harness(
 const last = (lines: string[]) => JSON.parse(lines.at(-1)!);
 
 Deno.test("a rejected only-candidate still gets the author_books check", async () => {
-  const h = harness([mkWork(175780)]);
+  const h = harness([mkWork(284617)]);
   assertEquals(await main([], h.deps), 0);
   assertEquals(JSON.parse(h.lines[0]).proposal, {
     simania_id: 101,
-    book_id: 175780,
-    hebrew_title: "התלקחות",
+    book_id: 284617,
+    hebrew_title: "גחלת",
     via: "author_books",
     status: "nli",
   });
@@ -86,7 +86,7 @@ Deno.test("a rejected only-candidate still gets the author_books check", async (
 Deno.test("author_books proposal still needs author agreement", async () => {
   const h = harness([mkWork(1)], {
     fetchEditionDetails: (id) =>
-      Promise.resolve({ simania_id: id, title: "התלקחות", author: "דן בראון" }),
+      Promise.resolve({ simania_id: id, title: "גחלת", author: "דן ברקן" }),
   });
   await main([], h.deps);
   assertEquals(JSON.parse(h.lines[0]).skipped, "author_mismatch");
@@ -105,8 +105,8 @@ const linkedDeps = (other: {
 Deno.test("a duplicate work is named on linked_elsewhere", async () => {
   const h = harness([mkWork(1)], linkedDeps({
     hardcover_id: 2,
-    original_title: "catching  fire",
-    original_authors: ["Suzanne Collins"],
+    original_title: "ember  tide",
+    original_authors: ["Mara Fenwick"],
   }));
   await main([], h.deps);
   assertEquals(JSON.parse(h.lines[0]).skipped, "linked_elsewhere");
@@ -116,8 +116,8 @@ Deno.test("a duplicate work is named on linked_elsewhere", async () => {
 Deno.test("a different linked work gives no duplicate_of", async () => {
   for (
     const other of [
-      { hardcover_id: 2, original_title: "Mockingjay", original_authors: ["Suzanne Collins"] },
-      { hardcover_id: 3, original_title: "Catching Fire", original_authors: ["Someone Else"] },
+      { hardcover_id: 2, original_title: "Glasswing", original_authors: ["Mara Fenwick"] },
+      { hardcover_id: 3, original_title: "Ember Tide", original_authors: ["Someone Else"] },
       null,
     ]
   ) {
@@ -145,7 +145,7 @@ function flaky(failFirstFor: number[]) {
         return Promise.reject(new Error("down"));
       }
       ok.add(work.id);
-      return Promise.resolve({ title: "התלקחות", author: "סוזן קולינס" });
+      return Promise.resolve({ title: "גחלת", author: "מרה פנוויק" });
     }) as unknown as RunDeps["hebrewHint"],
   };
 }
