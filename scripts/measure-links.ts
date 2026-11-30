@@ -28,6 +28,12 @@ import { newRunId, openRunOut, readResume } from "./lib/run-out.ts";
 import { historyRecorder } from "./lib/run-history.ts";
 import { matcherVersion } from "./lib/matcher-version.ts";
 import { runsDir } from "./lib/run-dirs.ts";
+import {
+  sameOrSubtitle,
+  titleBlock,
+  type TitleContext,
+  titleVerdict,
+} from "./lib/title-rules.ts";
 
 export interface InUseWork {
   id: string;
@@ -52,6 +58,10 @@ export interface MeasureProviders {
   wikidataOriginal: (
     hebrewTitle: string,
   ) => Promise<{ title: string } | null>;
+  siblingTitles?: (
+    englishAuthor: string,
+    workTitle: string,
+  ) => Promise<string[]>;
 }
 
 export type EvidenceClass =
@@ -309,12 +319,9 @@ export async function decideWrongLink(
     const original = await providers.nliOriginal(hebrewTitle, hebrewAuthor);
     const nliTitle = original?.title?.trim() ?? "";
     if (!nliTitle) return { result: "unknown", nliTitle: null };
-    const score = Math.max(
-      similarity(work.original_title, nliTitle),
-      similarity(stripTitle(work.original_title), stripTitle(nliTitle)),
-    );
+    const verdict = titleVerdict(work.original_title, nliTitle);
     return {
-      result: score >= 0.6 ? "agree" : "differ",
+      result: verdict.verdict,
       nliTitle,
     };
   } catch {
@@ -386,6 +393,16 @@ export async function decideMissedTranslation(
     if (!hebrewAuthor) {
       return { missed: false, failed: false, class: "no_hebrew_author" };
     }
+    const ctx: TitleContext = {};
+    if (
+      providers.siblingTitles &&
+      /\s(?:and|&|\+)\s/i.test(work.original_title)
+    ) {
+      ctx.siblingTitles = await providers.siblingTitles(
+        englishAuthor,
+        work.original_title,
+      );
+    }
 
     const books = new Map<number, string>();
     const query = authorQuery(hebrewAuthor);
@@ -415,6 +432,17 @@ export async function decideMissedTranslation(
       ]);
       for (const original of [nli?.title, wikidata?.title]) {
         if (!original) continue;
+        if (titleBlock(work.original_title, original, ctx)) continue;
+        if (sameOrSubtitle(work.original_title, original)) {
+          return options.withBook
+            ? {
+              missed: true,
+              failed: false,
+              class: "missed",
+              book: { simania_id: bookId, title },
+            }
+            : { missed: true, failed: false, class: "missed" };
+        }
         const score = Math.max(
           similarity(work.original_title, original),
           similarity(stripTitle(work.original_title), stripTitle(original)),
@@ -593,6 +621,21 @@ export async function loadEditionWork(
   return row ?? null;
 }
 
+async function loadSiblingTitles(
+  sql: Sql,
+  englishAuthor: string,
+  workTitle: string,
+): Promise<string[]> {
+  const rows = await sql<{ original_title: string }[]>`
+    select original_title from public.works
+    where ${englishAuthor} = any(original_authors)
+      and original_title <> ${workTitle}
+    order by original_title
+    limit 200
+  `;
+  return rows.map((row) => row.original_title);
+}
+
 async function loadLinkedSimaniaIds(sql: Sql): Promise<Set<number>> {
   const rows = await sql<{ simania_id: number }[]>`
     select simania_id from public.editions
@@ -629,6 +672,7 @@ export interface RunDeps {
   loadAllWorks: typeof loadAllWorks;
   loadLinkedSimaniaIds: typeof loadLinkedSimaniaIds;
   loadEditionWork: typeof loadEditionWork;
+  loadSiblingTitles: typeof loadSiblingTitles;
   providers: UnlinkedEvidenceProviders;
   wrongLinkProviders: WrongLinkProviders;
   hebrewProviders: HebrewMeasureProviders;
@@ -642,6 +686,7 @@ const runDefaults: RunDeps = {
   loadAllWorks,
   loadLinkedSimaniaIds,
   loadEditionWork,
+  loadSiblingTitles,
   providers: {
     hebrewAuthor: wikidataHebrewAuthorStrict,
     searchBooks,
@@ -802,9 +847,14 @@ export async function main(
     const checkedUnlinked = requested.sample === undefined
       ? unlinked
       : sampleLinkedWorks(unlinked, requested.sample);
+    const measureProviders: UnlinkedEvidenceProviders = {
+      ...deps.providers,
+      siblingTitles: deps.providers.siblingTitles ??
+        ((author, title) => deps.loadSiblingTitles(sql!, author, title)),
+    };
     const providers: UnlinkedEvidenceProviders = {
       editionWork: (id) => deps.loadEditionWork(sql!, id),
-      ...deps.providers,
+      ...measureProviders,
     };
     const results: (UnlinkedWorkDecision | undefined)[] = [];
     const workLine = (index: number, decision: UnlinkedWorkDecision) => [
@@ -910,6 +960,13 @@ export async function main(
         agree,
         differ,
         unknown,
+        wrong_link_unknown: unknown,
+        wrong_rate_low: sample.length
+          ? Number((differ / sample.length).toFixed(4))
+          : 0,
+        wrong_rate_high: sample.length
+          ? Number(((differ + unknown) / sample.length).toFixed(4))
+          : 0,
         differ_titles: differTitles,
       };
     }

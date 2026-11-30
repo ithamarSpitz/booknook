@@ -214,13 +214,25 @@ export function titleNumbers(title: string): number[] {
   return [...found].sort((a, b) => a - b);
 }
 
+const SPLIT = /[:,(]| - | – /;
+
+function splitMain(title: string): { main: string; tail: string } {
+  const text = String(title ?? "");
+  const at = text.search(SPLIT);
+  return at < 0
+    ? { main: text, tail: "" }
+    : { main: text.slice(0, at), tail: text.slice(at) };
+}
+
 function numeralConflict(a: string, b: string): boolean {
   const na = titleNumbers(a);
   const nb = titleNumbers(b);
   const same = na.length === nb.length && na.every((n, i) => n === nb[i]);
   if (same) return false;
-  if (isHebrew(a) === isHebrew(b)) return true;
-  return na.length > 0 && nb.length > 0;
+  if (isHebrew(a) !== isHebrew(b)) return na.length > 0 && nb.length > 0;
+  if (na.length > 0 && nb.length > 0) return true;
+  const numbered = na.length > 0 ? a : b;
+  return titleNumbers(splitMain(numbered).main).length > 0;
 }
 
 // --------------------------------------------------------------- omnibus
@@ -320,19 +332,19 @@ export function titleBlock(
   return null;
 }
 
-const SPLIT = /[:,(]| - | – /;
-
-function splitMain(title: string): { main: string; tail: string } {
-  const text = String(title ?? "");
-  const at = text.search(SPLIT);
-  return at < 0
-    ? { main: text, tail: "" }
-    : { main: text.slice(0, at), tail: text.slice(at) };
+function tailIsSeriesPosition(tail: string): boolean {
+  const words = normWords(tail);
+  if (words.length === 0) return false;
+  const withoutMarker = MARKER_WORDS.has(words[0]) ? words.slice(1) : words;
+  return withoutMarker.length === 1 &&
+    numberValues(withoutMarker).length === 1;
 }
 
-function tailIsPlain(tail: string): boolean {
-  return titleNumbers(tail).length === 0 && companionPhrases(tail).size === 0 &&
-    !hasOmnibusMarker(tail);
+function tailIsPlain(tail: string, short: string): boolean {
+  if (companionPhrases(tail).size > 0 || hasOmnibusMarker(tail)) return false;
+  const numbers = titleNumbers(tail);
+  return numbers.length === 0 ||
+    (titleNumbers(short).length === 0 && tailIsSeriesPosition(tail));
 }
 
 export function sameOrSubtitle(
@@ -347,7 +359,8 @@ export function sameOrSubtitle(
   ) {
     const { main, tail } = splitMain(long);
     if (
-      tail && norm(main) && norm(main) === norm(short) && tailIsPlain(tail)
+      tail && norm(main) && norm(main) === norm(short) &&
+      tailIsPlain(tail, short)
     ) return "subtitle_only";
   }
   return null;

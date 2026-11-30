@@ -1,9 +1,10 @@
 // Shared title-rule fixtures (S55). Every title, author and id is invented.
 // match: Part 1 callers (titleBlock -> sameOrSubtitle -> similarity >= 0.72), with `siblings`.
 // verdict / rule: the NLI guard result (titleVerdict), computed WITHOUT siblings.
-// For candidateScript "he" the candidate is a Hebrew title: only titleBlock is
-// meaningful there, so `match` means "titleBlock does not block".
-import type { TitleRule, TitleVerdict } from "../../../scripts/lib/title-rules.ts";
+import type {
+  TitleRule,
+  TitleVerdict,
+} from "../../../scripts/lib/title-rules.ts";
 
 export interface TitleCase {
   name: string;
@@ -19,20 +20,22 @@ export interface TitleCase {
 export const TITLE_CASES: TitleCase[] = [
   // Roman numerals
   { name: "roman numeral mismatch", work: "Queen Mara IV", candidate: "Queen Mara V", match: false, verdict: "differ", rule: "numeral" },
+  { name: "roman numeral in main on one side", work: "Queen Mara IV", candidate: "Queen Mara", match: false, verdict: "differ", rule: "numeral" },
   { name: "roman numeral, one side without", work: "The Last Harbor II", candidate: "The Last Harbor", match: false, verdict: "differ", rule: "numeral" },
   { name: "roman numeral match with subtitle", work: "Queen Mara IV", candidate: "Queen Mara IV: The Long Winter", match: true, verdict: "agree", rule: "subtitle_only" },
   // English number words
-  { name: "part one vs no number", work: "The Salt Road, Part One", candidate: "The Salt Road", match: false, verdict: "differ", rule: "numeral" },
+  { name: "part one vs no number", work: "Alder Crown: Book One", candidate: "Alder Crown", match: true, verdict: "agree", rule: "subtitle_only" },
+  { name: "different numbered subtitle tails", work: "Alder Crown: Book One", candidate: "Alder Crown: Book Two", match: false, verdict: "differ", rule: "numeral" },
   { name: "book two vs book 2", work: "Keepers of the Lantern, Book Two", candidate: "Keepers of the Lantern, Book 2", match: true, verdict: "agree", rule: "similar" },
   // Hebrew numerals across scripts (titleBlock only)
-  { name: "hebrew ordinal same number", work: "King Sorel IV", candidate: "המלך סורל הרביעי", candidateScript: "he", match: true, verdict: "unknown", rule: "not_english" },
+  { name: "hebrew ordinal same number", work: "King Sorel IV", candidate: "המלך סורל הרביעי", candidateScript: "he", match: false, verdict: "unknown", rule: "not_english" },
   { name: "hebrew ordinal other number", work: "King Sorel IV", candidate: "המלך סורל החמישי", candidateScript: "he", match: false, verdict: "differ", rule: "numeral" },
-  { name: "hebrew gershayim same number", work: "The Ash Chronicles, Part 12", candidate: "כרוניקות האפר חלק י״ב", candidateScript: "he", match: true, verdict: "unknown", rule: "not_english" },
+  { name: "hebrew gershayim same number", work: "The Ash Chronicles, Part 12", candidate: "כרוניקות האפר חלק י״ב", candidateScript: "he", match: false, verdict: "unknown", rule: "not_english" },
   { name: "hebrew gershayim other number", work: "The Ash Chronicles, Part 12", candidate: "כרוניקות האפר חלק י״א", candidateScript: "he", match: false, verdict: "differ", rule: "numeral" },
   // Omnibus
   { name: "omnibus by marker", work: "The Ember Tide Box Set", candidate: "Ember Tide", match: false, verdict: "differ", rule: "omnibus" },
   { name: "omnibus by trilogy subtitle", work: "Ember Tide: The Complete Trilogy", candidate: "Ember Tide", match: false, verdict: "differ", rule: "omnibus" },
-  { name: "omnibus by range", work: "Glass Wing, Books 1-3", candidate: "Glass Wing", match: false, verdict: "differ", rule: "numeral" },
+  { name: "omnibus by range", work: "Glass Wing, Books 1-3", candidate: "Glass Wing", match: false, verdict: "differ", rule: "omnibus" },
   { name: "omnibus by siblings", work: "Ember Tide & Glass Wing", candidate: "Ember Tide", siblings: ["Ember Tide", "Glass Wing"], match: false, verdict: "unknown", rule: "not_english" },
   { name: "same omnibus is exact", work: "Ember Tide Box Set", candidate: "Ember Tide Box Set", match: true, verdict: "agree", rule: "exact" },
   // Complement: a single work shaped "X and Y"
@@ -40,14 +43,14 @@ export const TITLE_CASES: TitleCase[] = [
   { name: "single work X and Y, one part a sibling", work: "Salt and Ash Wind", candidate: "Salt and Ash Wind", siblings: ["Salt"], match: true, verdict: "agree", rule: "exact" },
   // Companion
   { name: "companion history", work: "Hollow Crown: The History of Glass Wing", candidate: "Glass Wing", match: false, verdict: "differ", rule: "companion" },
-  { name: "companion history part one", work: "Hollow Crown: The History of Glass Wing, Part One", candidate: "Glass Wing", match: false, verdict: "differ", rule: "numeral" },
+  { name: "companion history part one", work: "Hollow Crown: The History of Glass Wing, Part One", candidate: "Glass Wing", match: false, verdict: "differ", rule: "companion" },
   { name: "companion art of", work: "The Art of Glass Wing", candidate: "Glass Wing", match: false, verdict: "differ", rule: "companion" },
   { name: "plain same title", work: "Glass Wing", candidate: "Glass Wing", match: true, verdict: "agree", rule: "exact" },
   // Shared prefix
   { name: "sibling stories", work: "The Riddle of the Grey Lamp", candidate: "The Riddle of the Silver Key", match: false, verdict: "differ", rule: "shared_prefix" },
   { name: "same story", work: "The Riddle of the Grey Lamp", candidate: "Riddle of the Grey Lamp", match: true, verdict: "agree", rule: "exact" },
   { name: "empty remainder, plain subtitle", work: "Hollow Crown", candidate: "Hollow Crown: The Iron Gate", match: true, verdict: "agree", rule: "subtitle_only" },
-  { name: "empty remainder, numeral tail", work: "Hollow Crown", candidate: "Hollow Crown: Part 2", match: false, verdict: "differ", rule: "numeral" },
+  { name: "empty remainder, numeral tail", work: "Hollow Crown", candidate: "Hollow Crown: Part 2", match: true, verdict: "agree", rule: "subtitle_only" },
   { name: "empty remainder, companion tail", work: "Hollow Crown", candidate: "Hollow Crown: The History of Iron Gate", match: false, verdict: "differ", rule: "companion" },
   { name: "empty remainder, no separator", work: "Hollow Crown", candidate: "Hollow Crown Chronicles", match: true, verdict: "unknown", rule: "not_english" },
   // Subtitle and article
