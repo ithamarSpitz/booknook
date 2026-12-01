@@ -45,6 +45,11 @@ import {
   simaniaPageUrl,
 } from "./lib/simania-page.ts";
 import { type TitleContext, titleVerdict } from "./lib/title-rules.ts";
+import {
+  fetchNliAuthor,
+  nameGuardOk,
+  sameAuthorSkeleton,
+} from "./lib/nli-names.ts";
 
 export interface InUseWork {
   id: string;
@@ -95,6 +100,11 @@ const PAGE_ERRORS_RATE_MIN_FETCHES = 100;
 const PAGE_ERRORS_RATE_MAX = 0.01;
 const DEFAULT_PAGE_CAP = 3000;
 const PAGE_SPACING_MS = 1000;
+/**
+ * Gate 1, 2026-12-01: 95% upper bound of the false-"none" rate on
+ * 708 known-translated authors. Re-measure whenever the gate reruns.
+ */
+export const NO_HEBREW_EDITIONS_FALSE_NONE = 0.0276;
 const CHALLENGE_TITLE =
   /just a moment|attention required|captcha|challenge|access denied|are you human|verify you are|cloudflare|blocked/i;
 
@@ -144,6 +154,10 @@ export interface MeasureProviders {
   hebrewAuthor?: (englishName: string) => Promise<string | null>;
   /** All Hebrew names of an English author; takes precedence over `hebrewAuthor`. */
   hebrewNames?: (englishName: string) => Promise<string[]>;
+  /** NLI Hebrew records and derived Hebrew author-name variants. */
+  nliAuthor?: (
+    englishName: string,
+  ) => Promise<{ records: number; names: string[] }>;
   searchBooks: (
     query: string,
     limit: number,
@@ -167,6 +181,7 @@ export type EvidenceClass =
   | "failed"
   | "no_english_author"
   | "no_hebrew_author"
+  | "no_hebrew_editions"
   | "no_author_books"
   | "catalog_truncated"
   | "unbridged_books"
@@ -491,6 +506,16 @@ export async function decideMissedTranslation(
       const answer = await providers.hebrewAuthor(englishAuthor);
       names = answer ? [answer] : [];
     } else names = [];
+    let nliDerived = false;
+    if (names.length === 0 && providers.nliAuthor) {
+      const nli = await providers.nliAuthor(englishAuthor);
+      if (nli.names.length > 0) {
+        names = nli.names;
+        nliDerived = true;
+      } else if (nli.records === 0 && nameGuardOk(englishAuthor)) {
+        return { missed: false, failed: false, class: "no_hebrew_editions" };
+      }
+    }
     if (names.length === 0) {
       return { missed: false, failed: false, class: "no_hebrew_author" };
     }
@@ -519,13 +544,40 @@ export async function decideMissedTranslation(
           if (
             id !== null && !linkedSimaniaIds.has(id) &&
             HEBREW.test(book.title) &&
-            similarity(name, book.author ?? "") >= 0.6 && !books.has(id)
+            (similarity(name, book.author ?? "") >= 0.6 ||
+              sameAuthorSkeleton(name, book.author ?? "")) &&
+            !books.has(id)
           ) {
             books.set(id, { title: book.title, name });
           }
         }
         if (page.length < 50) break;
         if (offset + 50 >= 300) truncated = true;
+      }
+    }
+
+    // NLI only: a surname query recovers catalogs that do not index the full
+    // name. It is safe only with the full-name skeleton filter.
+    if (nliDerived && books.size === 0) {
+      for (const name of names) {
+        const query = name.trim().split(/\s+/u).filter(Boolean).at(-1) ?? "";
+        if (!query) continue;
+        for (let offset = 0; offset < 300; offset += 50) {
+          const page = await providers.searchBooks(query, 50, offset);
+          listed += page.length;
+          for (const book of page) {
+            const id = simaniaId(book);
+            if (
+              id !== null && !linkedSimaniaIds.has(id) &&
+              HEBREW.test(book.title) &&
+              sameAuthorSkeleton(name, book.author ?? "") && !books.has(id)
+            ) {
+              books.set(id, { title: book.title, name });
+            }
+          }
+          if (page.length < 50) break;
+          if (offset + 50 >= 300) truncated = true;
+        }
       }
     }
 
@@ -787,6 +839,10 @@ export interface RunDeps {
   authorStore: (sql: Sql) => AuthorStore;
   wikidataHebrewAuthors: (names: string[]) => Promise<Map<string, string[]>>;
   strictLabel?: (englishName: string) => Promise<string | null>;
+  /** Raw NLI author lookup (CLI only); main adds a per-run name memo. */
+  nliAuthor?: (
+    englishName: string,
+  ) => Promise<{ records: number; names: string[] }>;
   resolveCacheDir: (
     args: string[],
     env: { get(name: string): string | undefined },
@@ -1071,6 +1127,20 @@ export async function main(
       siblingTitles: deps.providers.siblingTitles ??
         ((author, title) => deps.loadSiblingTitles(sql!, author, title)),
     };
+    if (deps.nliAuthor && !measureProviders.nliAuthor) {
+      const nliAuthorMemo = new Map<
+        string,
+        Promise<{ records: number; names: string[] }>
+      >();
+      measureProviders.nliAuthor = (name) => {
+        const found = nliAuthorMemo.get(name);
+        if (found) return found;
+        const pending = deps.nliAuthor!(name);
+        nliAuthorMemo.set(name, pending);
+        pending.catch(() => nliAuthorMemo.delete(name));
+        return pending;
+      };
+    }
     let pageFetches = 0;
     let pageCalls = 0;
     let lastPageStart = 0;
@@ -1198,6 +1268,7 @@ export async function main(
       failed: 0,
       no_english_author: 0,
       no_hebrew_author: 0,
+      no_hebrew_editions: 0,
       no_author_books: 0,
       catalog_truncated: 0,
       unbridged_books: 0,
@@ -1318,13 +1389,18 @@ export async function main(
       counts.missed + counts.hebrew_label_unconfirmed + counts.failed +
         scaledClasses.linked_other_work + scaledClasses.no_hebrew_author +
         scaledClasses.no_author_books + scaledClasses.catalog_truncated +
-        scaledClasses.unbridged_books,
+        scaledClasses.unbridged_books +
+        NO_HEBREW_EDITIONS_FALSE_NONE *
+          scaledClasses.no_hebrew_editions,
     );
     const classification = {
       ...counts,
       catalog_checked: scaledClasses.catalog_checked,
       no_english_author: scaledClasses.no_english_author,
       no_hebrew_author: scaledClasses.no_hebrew_author,
+      ...(measureProviders.nliAuthor
+        ? { no_hebrew_editions: scaledClasses.no_hebrew_editions }
+        : {}),
       no_author_books: scaledClasses.no_author_books,
       catalog_truncated: scaledClasses.catalog_truncated,
       unbridged_books: scaledClasses.unbridged_books,
@@ -1424,6 +1500,7 @@ export function cliOverrides(): Partial<RunDeps> {
     strictLabel: wikidataHebrewAuthorStrict,
     resolveCacheDir: resolveCliCacheDir,
     pageOriginal: fetchPageOriginal,
+    nliAuthor: (name) => fetchNliAuthor(name),
   };
 }
 
