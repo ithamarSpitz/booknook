@@ -2010,3 +2010,15 @@ sprints:
         stage: 2
         depends_on:
         - S58-T1
+  S58b-recall-fixes:
+    name: added-works tail marker in tailIsPlain; authored (P50) writer arm
+    tasks:
+      S58b-T1:
+        file: tasks/sprint-58b-recall-fixes/01-added-works-tail.md
+        stage: 1
+        depends_on: []
+      S58b-T2:
+        file: tasks/sprint-58b-recall-fixes/02-authored-arm.md
+        stage: 2
+        depends_on:
+        - S58b-T1
