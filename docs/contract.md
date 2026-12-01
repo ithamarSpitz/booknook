@@ -725,6 +725,8 @@ Request `LinkEditionRequest`: `{"work_id":"78e9c71d-d6f2-4ea4-bcbb-42e4ec9300cf"
   - Without `--apply`, it only prints what it would link.
   - `--from` can't be combined with `--hardcover-id`, `--offset`, or `--limit`.
 
+**Duplicate targets (S55c).** `duplicate_target` means that at least two distinct Hardcover works in one run propose the same Simania edition. A dry run still emits every proposal line, then emits one `skipped: "duplicate_target"` line per member with `duplicate_of` listing the other Hardcover ids. When duplicates exist, the summary adds `duplicate_targets`, sorted by `simania_id`, whose entries contain the sorted `hardcover_ids`; with none, the field is omitted. Direct `--apply` uses two phases: it resolves all works without database writes, drops every member of every duplicate group, and applies the remaining proposals. Applying `--from` likewise counts the whole saved file before its proposal loop and skips every member of a duplicate group. There is no tie-breaking: no proposal of a duplicated target is ever auto-linked, on any route.
+
 **Authors table (S39).** One table of author names, so every author lookup reads it before asking Wikidata.
 - **Storage.** `authors` holds one row per person. `author_names` holds each spelling: `lang` (`en` or `he`), `name`, a `name_key` that is unique per `lang`, and `source` (`link` or `wikidata`). Both tables are server-only (RLS on, no policies).
 - **Linked pairs.** A linked edition gives the pair (edition `author`, the work's first original author). The pair is stored only when `nameSoundScore(he, [en]) >= 0.8`. Names that meet an existing author join it, and two authors that one pair connects are merged.

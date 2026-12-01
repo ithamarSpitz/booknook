@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { assertEquals } from "jsr:@std/assert@1";
 import { main, type RunDeps } from "../../scripts/rematch-cached.ts";
 import { memoryAuthorStore } from "../../scripts/lib/link-proposal.ts";
@@ -15,6 +16,12 @@ const bookOf = (id: number, title = "Ember Tide"): HardcoverBook => ({
   title,
   cached_contributors: [{ author: { name: "Mara Fenwick" } }],
 });
+
+// Each work gets its own fake Simania id (100 + work id), so the works are not
+// a duplicate_target group. The id follows the work through the async chain.
+const simaniaOf = new AsyncLocalStorage<{ id: number }>();
+const forWork = (id: number) => simaniaOf.enterWith({ id: 100 + id });
+const simaniaId = () => simaniaOf.getStore()!.id;
 
 type Resolve = (id: number, call: number) => "fail" | "reject" | "ok";
 
@@ -45,11 +52,15 @@ function harness(
     nliOriginal: (_title, _author) => Promise.resolve({ title: "Ember Tide" }),
     wiktionaryGlosses: () => Promise.resolve([]),
     // The forward hint is the only candidate; the resolver rejects it.
-    hebrewHint: () =>
-      Promise.resolve({ title: "גחלת", author: "מרה פנוויק" }),
-    matchHebrewBook: () => Promise.resolve({ id: 101 }),
+    hebrewHint: (work) => {
+      forWork(work.id);
+      return Promise.resolve({ title: "גחלת", author: "מרה פנוויק" });
+    },
+    matchHebrewBook: () => Promise.resolve({ id: simaniaId() }),
     searchBooks: () =>
-      Promise.resolve([{ id: 101, title: "גחלת", author: "מרה פנוויק" }]),
+      Promise.resolve([
+        { id: simaniaId(), title: "גחלת", author: "מרה פנוויק" },
+      ]),
     hebrewAuthorBySound: () => Promise.resolve(null),
     resolveMatch: (_db, edition) => {
       void edition;
@@ -75,7 +86,7 @@ Deno.test("a rejected only-candidate still gets the author_books check", async (
   const h = harness([mkWork(284617)]);
   assertEquals(await main([], h.deps), 0);
   assertEquals(JSON.parse(h.lines[0]).proposal, {
-    simania_id: 101,
+    simania_id: 284717,
     book_id: 284617,
     hebrew_title: "גחלת",
     via: "author_books",
@@ -145,6 +156,7 @@ function flaky(failFirstFor: number[]) {
         return Promise.reject(new Error("down"));
       }
       ok.add(work.id);
+      forWork(work.id);
       return Promise.resolve({ title: "גחלת", author: "מרה פנוויק" });
     }) as unknown as RunDeps["hebrewHint"],
   };
