@@ -93,4 +93,10 @@ export const TITLE_CASES: TitleCase[] = [
   { name: "suffix: different heads", work: "Zorven of Ember Vale", candidate: "Plitha of Ember Vale", match: false, verdict: "differ", rule: "shared_suffix" },
   { name: "suffix: spelling variant", work: "Zorven of Ember Vale", candidate: "Zorvan of Ember Vale", match: true, verdict: "agree", rule: "similar" },
   { name: "suffix: short heads", work: "Zab of Ember Vale", candidate: "Zed of Ember Vale", match: false, verdict: "differ", rule: "shared_suffix" },
+  // S58b: added-work tails are not subtitles; "and other" remains exempt.
+  { name: "added works after question", work: "Where Is the Beacon? with Silver Orchard and Hidden Meadow", candidate: "Where Is the Beacon?", match: false, verdict: "differ", rule: "omnibus" },
+  { name: "plain words after question", work: "Where Is the Beacon? Quiet Signal Words", candidate: "Where Is the Beacon?", match: true, verdict: "agree", rule: "subtitle_only" },
+  { name: "ampersand split stays omnibus", work: "Silver Orchard & Hidden Meadow", candidate: "Silver Orchard", match: false, verdict: "differ", rule: "omnibus" },
+  { name: "and other subtitle exemption", work: "Silver Orchard: And Other Quiet Thoughts", candidate: "Silver Orchard", match: true, verdict: "agree", rule: "subtitle_only" },
+  { name: "and other plural exemption", work: "Silver Orchard, and Other Moons", candidate: "Silver Orchard", match: true, verdict: "agree", rule: "subtitle_only" },
 ];

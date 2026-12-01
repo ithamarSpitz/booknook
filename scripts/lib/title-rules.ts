@@ -481,6 +481,11 @@ function tailIsSeriesPosition(tail: string): boolean {
 
 function tailIsPlain(tail: string, short: string): boolean {
   if (companionPhrases(tail).size > 0 || hasOmnibusMarker(tail)) return false;
+  const words = rawWords(tail).map((word) => word.toLowerCase());
+  const startsAddedWorks = words.length > 1 &&
+    (words[0] === "with" || words[0] === "and" || words[0] === "plus") &&
+    !(words[0] === "and" && words[1] === "other");
+  if (startsAddedWorks) return false;
   const numbers = titleNumbers(tail);
   return numbers.length === 0 ||
     (titleNumbers(short).length === 0 && tailIsSeriesPosition(tail));
