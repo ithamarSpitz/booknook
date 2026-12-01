@@ -40,6 +40,7 @@ import {
   soundNames,
 } from "../supabase/functions/_shared/authors.ts";
 import { hebrewAuthorBySound } from "../supabase/functions/_shared/author-sound.ts";
+import { pickUnknownAuthors, resolveHebrewNames } from "./lib/hebrew-names.ts";
 import { sqlAuthorStore } from "./lib/author-store.ts";
 import { defaultHebrewHint } from "../supabase/functions/recommendations/index.ts";
 import type { EditionRow } from "../supabase/functions/_shared/types.ts";
@@ -1335,24 +1336,11 @@ async function mainInner(
 
     const firstAuthor = (work: RematchWork) =>
       (work.original_authors ?? [])[0]?.trim() ?? "";
-    const THIRTY_DAYS = 30 * 86_400_000;
-    const unknown: string[] = [];
-    const known = new Map<string, Awaited<ReturnType<AuthorStore["find"]>>>();
-    for (const name of new Set(works.map(firstAuthor).filter(Boolean))) {
-      const key = nameKey(name);
-      if (!key) continue;
-      const found = await store.find("en", key);
-      known.set(name, found);
-      const checked = found?.wikidata_checked_at
-        ? new Date(found.wikidata_checked_at).getTime()
-        : null;
-      const stale = checked !== null &&
-        deps.now().getTime() - checked > THIRTY_DAYS;
-      const hasHebrew = found?.names.some((row) => row.lang === "he") ?? false;
-      if (!found || stale || (checked === null && !hasHebrew)) {
-        unknown.push(name);
-      }
-    }
+    const { unknown, known } = await pickUnknownAuthors(
+      works.map(firstAuthor).filter(Boolean),
+      store,
+      deps.now,
+    );
     // Answers of this run; with --apply they are also stored.
     const wikidataNames = new Map<string, string[]>();
     if (unknown.length > 0) {
@@ -1482,41 +1470,19 @@ async function mainInner(
             hebrewNamesMemo,
             name,
             rememberFailure,
-            async (note) => {
-              let found: Awaited<ReturnType<AuthorStore["find"]>>;
-              try {
-                found = await store.find("en", nameKey(name));
-              } catch (error) {
-                note("db", error);
-                throw error;
-              }
-              const stored = (found?.names ?? [])
-                .filter((row) => row.lang === "he")
-                .sort((x, y) =>
-                  Number(x.source === "wikidata") -
-                  Number(y.source === "wikidata")
-                )
-                .map((row) => row.name);
-              const knownNames = [
-                ...new Set([...stored, ...(wikidataNames.get(name) ?? [])]),
-              ];
-              if (knownNames.length > 0) return knownNames;
-              try {
-                return await soundNames(
-                  guarded,
-                  name,
-                  async (englishName) => {
-                    const answer = await deps.hebrewAuthorBySound(englishName);
-                    soundAnswers.set(name, answer);
-                    return answer;
-                  },
-                  deps.now,
-                );
-              } catch (error) {
-                note("sound", error);
-                throw error;
-              }
-            },
+            (note) =>
+              resolveHebrewNames(name, {
+                store,
+                soundStore: guarded,
+                wikidataAnswers: (n) => wikidataNames.get(n),
+                sound: async (englishName) => {
+                  const answer = await deps.hebrewAuthorBySound(englishName);
+                  soundAnswers.set(name, answer);
+                  return answer;
+                },
+                now: deps.now,
+                onFailure: note,
+              }),
           );
         },
         searchBooks: async (query, limit, offset) => {
