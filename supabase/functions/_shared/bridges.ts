@@ -317,7 +317,15 @@ export async function wikidataHebrewAuthors(names: string[]): Promise<Map<string
     }
     AS ?writtenWork
   )
-  BIND(!?hasOcc || ?writerOcc || ?writtenWork AS ?writer)
+  BIND(
+    EXISTS {
+      ?b wdt:P50 ?item .
+      ?b wdt:P31 ?t .
+      VALUES ?t { ${workTypes} }
+    }
+    AS ?authored
+  )
+  BIND(!?hasOcc || ?writerOcc || ?writtenWork || ?authored AS ?writer)
 }`);
   for (const { input, rows } of chunks) {
     for (const row of rows) {
