@@ -606,6 +606,69 @@ interface SavedProposal {
   work_title: string | null;
 }
 
+interface ProposalTarget {
+  simania_id: number;
+  hardcover_id: number;
+}
+
+interface DuplicateTarget {
+  simania_id: number;
+  hardcover_ids: number[];
+}
+
+function duplicateTargets(targets: ProposalTarget[]): DuplicateTarget[] {
+  const byTarget = new Map<number, Set<number>>();
+  for (const { simania_id, hardcover_id } of targets) {
+    const ids = byTarget.get(simania_id) ?? new Set<number>();
+    ids.add(hardcover_id);
+    byTarget.set(simania_id, ids);
+  }
+  return [...byTarget]
+    .map(([simania_id, ids]) => ({
+      simania_id,
+      hardcover_ids: [...ids].sort((a, b) => a - b),
+    }))
+    .filter(({ hardcover_ids }) => hardcover_ids.length >= 2)
+    .sort((a, b) => a.simania_id - b.simania_id);
+}
+
+function proposalTargetOf(lines: string[]): ProposalTarget | null {
+  for (const line of lines) {
+    const value = JSON.parse(line) as {
+      hardcover_id?: unknown;
+      proposal?: { simania_id?: unknown };
+    };
+    if (
+      typeof value.hardcover_id === "number" &&
+      typeof value.proposal?.simania_id === "number"
+    ) {
+      return {
+        hardcover_id: value.hardcover_id,
+        simania_id: value.proposal.simania_id,
+      };
+    }
+  }
+  return null;
+}
+
+function reportDuplicateTargets(
+  deps: RunDeps,
+  groups: DuplicateTarget[],
+  skipped: Record<string, number>,
+) {
+  for (const group of groups) {
+    for (const hardcover_id of group.hardcover_ids) {
+      skipped.duplicate_target = (skipped.duplicate_target ?? 0) + 1;
+      deps.log(JSON.stringify({
+        simania_id: group.simania_id,
+        hardcover_id,
+        skipped: "duplicate_target",
+        duplicate_of: group.hardcover_ids.filter((id) => id !== hardcover_id),
+      }));
+    }
+  }
+}
+
 function parseSavedProposals(text: string): SavedProposal[] {
   const found: SavedProposal[] = [];
   for (const line of text.split(/\r?\n/)) {
@@ -699,7 +762,18 @@ async function runFromFile(
   options: CliOptions,
 ): Promise<number> {
   const saved = parseSavedProposals(await deps.readTextFile(options.from!));
-  const ids = [...new Set(saved.map((p) => p.book_id))];
+  const duplicates = duplicateTargets(saved.map((proposal) => ({
+    simania_id: proposal.simania_id,
+    hardcover_id: proposal.book_id,
+  })));
+  const duplicateIds = new Set(duplicates.map((group) => group.simania_id));
+  const ids = [
+    ...new Set(
+      saved.filter((p) => !duplicateIds.has(p.simania_id)).map((p) =>
+        p.book_id
+      ),
+    ),
+  ];
   const books = new Map<number, HardcoverBook>();
   for (let i = 0; i < ids.length; i += 50) {
     try {
@@ -737,6 +811,10 @@ async function runFromFile(
 
   for (const item of saved) {
     const { simania_id, book_id } = item;
+    if (duplicateIds.has(simania_id)) {
+      skip(simania_id, book_id, "duplicate_target");
+      continue;
+    }
     try {
       const book = books.get(book_id);
       if (!book) {
@@ -999,6 +1077,7 @@ async function mainInner(
       let proposals = 0;
       let rechecked = 0;
       const outputs: { lines: string[]; held: boolean }[] = [];
+      const proposalTargets: Array<ProposalTarget | null> = [];
       let printed = 0;
       const flushOutputs = () => {
         while (printed < outputs.length && !outputs[printed].held) {
@@ -1148,6 +1227,7 @@ async function mainInner(
         }
         processed++;
         const { failed: failedEdition, lines } = await runEdition(edition);
+        proposalTargets[index] = proposalTargetOf(lines);
         runOut?.write(index, lines);
         if (failedEdition) heldLines.set(index, lines);
         else recordEdition(index, lines, false);
@@ -1185,6 +1265,7 @@ async function mainInner(
         skipped.provider_failure--;
         if (skipped.provider_failure === 0) delete skipped.provider_failure;
         const again = await runEdition(editions[index]);
+        proposalTargets[index] = proposalTargetOf(again.lines);
         runOut?.write(index, again.lines, true);
         heldLines.delete(index);
         recordEdition(index, again.lines, true);
@@ -1192,6 +1273,11 @@ async function mainInner(
       });
       for (const output of outputs) output.held = false;
       flushOutputs();
+
+      const duplicates = duplicateTargets(
+        proposalTargets.filter((target): target is ProposalTarget => !!target),
+      );
+      reportDuplicateTargets(deps, duplicates, skipped);
 
       const summary = {
         works: processed,
@@ -1201,6 +1287,7 @@ async function mainInner(
         ...(rechecked > 0 ? { rechecked } : {}),
         ...(resumeState ? { resumed } : {}),
         ...populationFields(),
+        ...(duplicates.length > 0 ? { duplicate_targets: duplicates } : {}),
       };
       deps.log(JSON.stringify(summary));
       finishRun(summary);
@@ -1220,7 +1307,9 @@ async function mainInner(
     }
     const linkedSimaniaIds = await deps.loadLinkedSimaniaIds(sql);
     const store = deps.authorStore(sql);
-    const soundStore: AuthorStore = options.apply ? store : {
+    // Proposal discovery is phase 1 for direct --apply. Keep it read-only;
+    // author-cache updates are replayed only after duplicate detection.
+    const soundStore: AuthorStore = {
       ...store,
       create: () => Promise.resolve(crypto.randomUUID()),
       addNames: () => Promise.resolve(),
@@ -1284,20 +1373,6 @@ async function mainInner(
       for (const name of unknown) {
         const answer = answers.get(name) ?? [];
         wikidataNames.set(name, answer);
-        if (!options.apply) continue;
-        const found = known.get(name) ?? null;
-        const authorId = found?.author_id ?? await store.create();
-        await store.addNames(authorId, [
-          ...(found
-            ? []
-            : [{ lang: "en" as const, name, source: "wikidata" as const }]),
-          ...answer.map((he) => ({
-            lang: "he" as const,
-            name: he,
-            source: "wikidata" as const,
-          })),
-        ]);
-        await store.markWikidataChecked(authorId, deps.now());
       }
     }
 
@@ -1305,6 +1380,9 @@ async function mainInner(
     // failure detail itself (a failed entry is dropped and retried later).
     const originalsCache = new Map<string, Promise<MemoOutcome<string[]>>>();
     const hebrewNamesMemo = new Map<string, Promise<MemoOutcome<string[]>>>();
+    // Sound lookups answered in phase 1; phase 2 stores them without asking
+    // the provider again.
+    const soundAnswers = new Map<string, string | null>();
     const makeDeps = (
       rememberFailure: (provider: FailureProvider, error: unknown) => void,
       assertLive: () => void,
@@ -1427,7 +1505,11 @@ async function mainInner(
                 return await soundNames(
                   guarded,
                   name,
-                  (englishName) => deps.hebrewAuthorBySound(englishName),
+                  async (englishName) => {
+                    const answer = await deps.hebrewAuthorBySound(englishName);
+                    soundAnswers.set(name, answer);
+                    return answer;
+                  },
                   deps.now,
                 );
               } catch (error) {
@@ -1496,6 +1578,7 @@ async function mainInner(
       };
       const failures: ProviderFailure[] = [];
       let evidence: EvidenceClass | null = null;
+      let proposal: Proposal | null = null;
       const rememberFailure = (provider: FailureProvider, error: unknown) => {
         failures.push(failureDetail(provider, error));
       };
@@ -1511,7 +1594,6 @@ async function mainInner(
         let authorMismatch = false;
         let linkedElsewhere = false;
         let duplicateOf: number | null = null;
-        let proposal: Proposal | null = null;
         let dictionaryUnconfirmed = false;
         let proposalNliLookup:
           | ReturnType<RunDeps["nliOriginal"]>
@@ -1832,67 +1914,6 @@ async function mainInner(
               status: proposal.status,
             },
           }));
-          if (options.apply) {
-            const id = proposal.edition.simania_id;
-            try {
-              let book = proposal.book;
-              let detailsOk = true;
-              if (
-                proposal.via === "dictionary" ||
-                proposal.via === "author_books" ||
-                deps.isSearchDocumentBook(book)
-              ) {
-                let detailed: HardcoverBook | undefined;
-                try {
-                  detailed = (await deps.hardcoverBooks([book.id]))[0];
-                } catch {
-                  detailed = undefined;
-                }
-                if (detailed) book = detailed;
-                else detailsOk = false;
-              }
-              if (!detailsOk) {
-                skip("details_failure");
-                lines.push(
-                  JSON.stringify({
-                    simania_id: id,
-                    skipped: "details_failure",
-                  }),
-                );
-              } else {
-                assertLive();
-                if (!proposal.existed) {
-                  await deps.insertEdition(sql, proposal.edition);
-                }
-                const plan = {
-                  kind: "link",
-                  simania_id: id,
-                  title: proposal.edition.title,
-                  author: proposal.edition.author,
-                  translator: proposal.edition.translator,
-                  original_title: book.title,
-                  book,
-                  reason: "ok",
-                } as unknown as LinkRepairPlan;
-                assertLive();
-                const result = await deps.applyRepair(
-                  sql,
-                  plan,
-                  deps.now(),
-                  proposal.status,
-                );
-                if (result.status === "linked") linked++;
-                else skip("not_linked");
-              }
-            } catch (error) {
-              failed = true;
-              lines.push(JSON.stringify({
-                simania_id: id,
-                status: "failed",
-                error: error instanceof Error ? error.message : "Unknown error",
-              }));
-            }
-          }
         }
       }
       return {
@@ -1901,6 +1922,7 @@ async function mainInner(
         proposals,
         linked,
         failed,
+        proposal,
       };
     };
 
@@ -1908,7 +1930,7 @@ async function mainInner(
     const runWork = async (
       work: RematchWork,
       lines: string[],
-    ): Promise<boolean> => {
+    ): Promise<{ providerFailed: boolean; proposal: Proposal | null }> => {
       const mine: string[] = [];
       const outcome = await withDeadline(
         deps,
@@ -1923,7 +1945,7 @@ async function mainInner(
           skipped: "provider_failure",
           failures: [outcome.deadline],
         }));
-        return true;
+        return { providerFailed: true, proposal: null };
       }
       lines.push(...mine);
       for (const [reason, n] of Object.entries(outcome.skipped)) {
@@ -1932,7 +1954,10 @@ async function mainInner(
       proposals += outcome.proposals;
       linked += outcome.linked;
       if (outcome.failed) failed = true;
-      return outcome.providerFailed;
+      return {
+        providerFailed: outcome.providerFailed,
+        proposal: outcome.proposal,
+      };
     };
 
     // Up to `concurrency` works at once; lines print strictly in work order.
@@ -1944,6 +1969,7 @@ async function mainInner(
     let stop = false;
     let stopInfo: { remaining: number } | null = null;
     const held = new Set<number>();
+    const resolvedProposals: Array<Proposal | null> = works.map(() => null);
     const flush = () => {
       while (
         nextPrint < works.length && buffers[nextPrint] &&
@@ -1978,7 +2004,9 @@ async function mainInner(
         processed++;
         const lines: string[] = [];
         try {
-          if (await runWork(works[index], lines)) held.add(index);
+          const outcome = await runWork(works[index], lines);
+          resolvedProposals[index] = outcome.proposal;
+          if (outcome.providerFailed) held.add(index);
           runOut?.write(index, lines);
           if (held.has(index)) heldLines.set(index, lines.slice());
           else recordWork(index, lines, false);
@@ -2029,7 +2057,8 @@ async function mainInner(
               delete skipped.provider_failure;
             }
             const lines: string[] = [];
-            await runWork(works[index], lines);
+            const outcome = await runWork(works[index], lines);
+            resolvedProposals[index] = outcome.proposal;
             runOut?.write(index, lines, true);
             heldLines.delete(index);
             recordWork(index, lines, true);
@@ -2061,6 +2090,102 @@ async function mainInner(
       return 4;
     }
 
+    const duplicates = duplicateTargets(
+      resolvedProposals
+        .filter((proposal): proposal is Proposal => !!proposal)
+        .map((proposal) => ({
+          simania_id: proposal.edition.simania_id,
+          hardcover_id: proposal.book.id,
+        })),
+    );
+    const duplicateIds = new Set(duplicates.map((group) => group.simania_id));
+
+    if (options.apply) {
+      // Phase 2 starts only after every duplicate target is known.
+      for (const name of unknown) {
+        const answer = wikidataNames.get(name) ?? [];
+        const found = known.get(name) ?? null;
+        const authorId = found?.author_id ?? await store.create();
+        await store.addNames(authorId, [
+          ...(found
+            ? []
+            : [{ lang: "en" as const, name, source: "wikidata" as const }]),
+          ...answer.map((he) => ({
+            lang: "he" as const,
+            name: he,
+            source: "wikidata" as const,
+          })),
+        ]);
+        await store.markWikidataChecked(authorId, deps.now());
+      }
+      for (const [name, answer] of soundAnswers) {
+        await soundNames(store, name, () => Promise.resolve(answer), deps.now);
+      }
+
+      for (const proposal of resolvedProposals) {
+        if (!proposal || duplicateIds.has(proposal.edition.simania_id)) {
+          continue;
+        }
+        const id = proposal.edition.simania_id;
+        try {
+          let book = proposal.book;
+          let detailsOk = true;
+          if (
+            proposal.via === "dictionary" ||
+            proposal.via === "author_books" ||
+            deps.isSearchDocumentBook(book)
+          ) {
+            let detailed: HardcoverBook | undefined;
+            try {
+              detailed = (await deps.hardcoverBooks([book.id]))[0];
+            } catch {
+              detailed = undefined;
+            }
+            if (detailed) book = detailed;
+            else detailsOk = false;
+          }
+          if (!detailsOk) {
+            skipped.details_failure = (skipped.details_failure ?? 0) + 1;
+            deps.log(JSON.stringify({
+              simania_id: id,
+              skipped: "details_failure",
+            }));
+            continue;
+          }
+          if (!proposal.existed) {
+            await deps.insertEdition(sql, proposal.edition);
+          }
+          const plan = {
+            kind: "link",
+            simania_id: id,
+            title: proposal.edition.title,
+            author: proposal.edition.author,
+            translator: proposal.edition.translator,
+            original_title: book.title,
+            book,
+            reason: "ok",
+          } as unknown as LinkRepairPlan;
+          const result = await deps.applyRepair(
+            sql,
+            plan,
+            deps.now(),
+            proposal.status,
+          );
+          if (result.status === "linked") linked++;
+          else skipped.not_linked = (skipped.not_linked ?? 0) + 1;
+        } catch (error) {
+          failed = true;
+          deps.log(JSON.stringify({
+            simania_id: id,
+            status: "failed",
+            error: error instanceof Error ? error.message : "Unknown error",
+          }));
+        }
+      }
+    }
+
+    reportDuplicateTargets(deps, duplicates, skipped);
+
     const summary = {
       works: processed,
       proposals,
@@ -2069,6 +2194,7 @@ async function mainInner(
       ...(rechecked > 0 ? { rechecked } : {}),
       ...(resumeState ? { resumed } : {}),
       ...populationFields(),
+      ...(duplicates.length > 0 ? { duplicate_targets: duplicates } : {}),
     };
     deps.log(JSON.stringify(summary));
     finishRun(summary);
