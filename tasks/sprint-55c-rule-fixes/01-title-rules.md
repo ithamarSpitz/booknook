@@ -73,6 +73,11 @@ It fires (rule `extension`) when all of these hold:
 
 It is one-directional: a candidate shorter than the work never fires this rule.
 
+**Planner change to an existing fixture (operator decision, 2026-12-01).** The existing fixture "empty remainder, no separator" (work "Hollow Crown", candidate "Hollow Crown Chronicles", today `match: true`, `unknown`, `not_english`) encodes the shape this rule now forbids. Operator, verbatim: "'<X> Chronicles' vs '<X>' is a series or collection, not the same work, so differ/extension is correct."
+- Change exactly that fixture to `match: false`, `verdict: "differ"`, `rule: "extension"`.
+- Do not change its name, titles or any other fixture.
+- Every test that iterates `TITLE_CASES` follows from the fixture. If a test file hard-codes this case separately, adjust only that assertion, and list it in the report.
+
 Fixtures (invented):
 - "<X>" vs "<X> Returns" → differ, extension.
 - "<X>" vs "<X> A Novel" → no extension block. Assert the verdict.
@@ -108,6 +113,6 @@ Update **Title rules (S55)** with:
 
 # Acceptance criteria
 
-1. All new fixtures pass. Existing fixtures are unchanged; any change is a STOP under the standing rule.
+1. All new fixtures pass. Existing fixtures are unchanged, except the one "empty remainder, no separator" planner change above. Any other change is a STOP under the standing rule.
 2. `looksEnglish`, steps 1, 3 and 4, and the callers are unchanged.
 3. The HARD RULE check exits 0, and all verification commands pass.
