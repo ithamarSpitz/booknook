@@ -1967,3 +1967,10 @@ sprints:
         file: tasks/sprint-57-verify-cases/00-verify-cases-out.md
         stage: 1
         depends_on: []
+  S55b-rule-fixes:
+    name: title-rule fixes from the S55 replay - plural remainder, companion overlap gate, omnibus split
+    tasks:
+      S55b-T1:
+        file: tasks/sprint-55b-rule-fixes/01-rule-fixes.md
+        stage: 1
+        depends_on: []
