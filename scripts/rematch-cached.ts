@@ -82,6 +82,7 @@ import {
 } from "./lib/run-history.ts";
 import { type StatsSession, statsSession } from "./lib/provider-stats.ts";
 import { nliEnglishMismatch } from "./lib/nli-english-mismatch.ts";
+import { sameOrSubtitle } from "./lib/title-rules.ts";
 import {
   decideMissedTranslation,
   type EvidenceClass,
@@ -206,6 +207,11 @@ export interface RunDeps {
       original_authors: string[] | null;
     } | null
   >;
+  siblingTitles: (
+    sql: Sql,
+    englishAuthor: string,
+    workTitle: string,
+  ) => Promise<string[]>;
   insertEdition: (sql: Sql, edition: EditionRow) => Promise<void>;
   wikidataHebrewAuthors: (names: string[]) => Promise<Map<string, string[]>>;
   wikidataOriginals: (titles: string[]) => Promise<Map<string, string[]>>;
@@ -328,6 +334,16 @@ const runDefaults: RunDeps = {
       where e.simania_id = ${simaniaId}
     `;
     return rows[0] ?? null;
+  },
+  siblingTitles: async (sql, englishAuthor, workTitle) => {
+    const rows = await sql<{ original_title: string }[]>`
+      select original_title from public.works
+      where ${englishAuthor} = any(original_authors)
+        and original_title <> ${workTitle}
+      order by original_title
+      limit 200
+    `;
+    return rows.map((row) => row.original_title);
   },
   insertEdition: async (sql, e) => {
     await sql`
@@ -629,12 +645,10 @@ async function proposalHasEnglishMismatch(
   deps: RunDeps,
   edition: EditionRow,
   workTitle: string,
+  lookup = deps.nliOriginal(edition.title, edition.author ?? ""),
 ): Promise<boolean> {
   try {
-    const original = await deps.nliOriginal(
-      edition.title,
-      edition.author ?? "",
-    );
+    const original = await lookup;
     return original !== null && nliEnglishMismatch(workTitle, original.title);
   } catch {
     return false;
@@ -1438,6 +1452,14 @@ async function mainInner(
             throw error;
           }
         },
+        siblingTitles: async (englishAuthor, workTitle) => {
+          try {
+            return await deps.siblingTitles(sql, englishAuthor, workTitle);
+          } catch (error) {
+            rememberFailure("db", error);
+            throw error;
+          }
+        },
         originals,
         prefetchOriginals,
         linkedSimaniaIds,
@@ -1490,6 +1512,10 @@ async function mainInner(
         let linkedElsewhere = false;
         let duplicateOf: number | null = null;
         let proposal: Proposal | null = null;
+        let dictionaryUnconfirmed = false;
+        let proposalNliLookup:
+          | ReturnType<RunDeps["nliOriginal"]>
+          | undefined;
 
         const sameAuthors = async (a: string[], b: string[]) => {
           const keys = new Set(b.map((name) => nameKey(name)).filter(Boolean));
@@ -1655,13 +1681,33 @@ async function mainInner(
                     })),
                   },
                 };
+                proposalNliLookup = deps.nliOriginal(
+                  edition.title,
+                  edition.author ?? "",
+                );
+                try {
+                  const original = await proposalNliLookup;
+                  if (
+                    original === null ||
+                    sameOrSubtitle(work.original_title, original.title) ===
+                      null
+                  ) {
+                    proposal = null;
+                    dictionaryUnconfirmed = true;
+                  }
+                } catch (error) {
+                  proposal = null;
+                  anyFailed = true;
+                  failures.push(failureDetail("nli", error));
+                }
               }
             }
           }
         }
 
         if (
-          !proposal && !anyFailed && !linkedElsewhere
+          !proposal && !anyFailed && !linkedElsewhere &&
+          !dictionaryUnconfirmed
         ) {
           const decision = await decideMissedTranslation(
             {
@@ -1695,6 +1741,7 @@ async function mainInner(
                   throw error;
                 }
               },
+              siblingTitles: rematchDeps.siblingTitles,
             },
             { withBook: true },
           );
@@ -1740,6 +1787,7 @@ async function mainInner(
             deps,
             proposal.edition,
             proposal.work.original_title,
+            proposalNliLookup,
           )
         ) {
           skip("nli_english_mismatch");
@@ -1751,6 +1799,8 @@ async function mainInner(
         } else if (!proposal) {
           const reason = anyFailed
             ? "provider_failure"
+            : dictionaryUnconfirmed
+            ? "dictionary_unconfirmed"
             : authorMismatch
             ? "author_mismatch"
             : rejected
