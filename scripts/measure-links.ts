@@ -3,7 +3,7 @@ import { setProviderRetry as setSimaniaRetry } from "../public/js/simania.js";
 import type { Sql } from "npm:postgres@3.4.5";
 import {
   nliOriginal,
-  wikidataHebrewAuthorStrict,
+  wikidataHebrewAuthors,
   wikidataOriginal,
 } from "../supabase/functions/_shared/bridges.ts";
 import {
@@ -12,9 +12,18 @@ import {
   type SimaniaBook,
   type SimaniaBookDetails,
 } from "../supabase/functions/_shared/simania.ts";
-import { sameAuthor } from "../supabase/functions/_shared/author-sound.ts";
+import {
+  hebrewAuthorBySound,
+  sameAuthor,
+} from "../supabase/functions/_shared/author-sound.ts";
 import { normalize, similarity } from "../supabase/functions/_shared/utils.ts";
-import { authorAgreesWithWork } from "./lib/rematch.ts";
+import { authorAgreesWithWork, titleMatches } from "./lib/rematch.ts";
+import { pickUnknownAuthors, resolveHebrewNames } from "./lib/hebrew-names.ts";
+import { sqlAuthorStore } from "./lib/author-store.ts";
+import {
+  type AuthorStore,
+  nameKey,
+} from "../supabase/functions/_shared/authors.ts";
 import { inUseBySource, inUseWorkIds, openProdDb } from "./lib/prod-db.ts";
 import {
   cachedFetch,
@@ -29,8 +38,6 @@ import { historyRecorder } from "./lib/run-history.ts";
 import { matcherVersion } from "./lib/matcher-version.ts";
 import { runsDir } from "./lib/run-dirs.ts";
 import {
-  sameOrSubtitle,
-  titleBlock,
   type TitleContext,
   titleVerdict,
 } from "./lib/title-rules.ts";
@@ -45,7 +52,9 @@ export interface InUseWork {
 }
 
 export interface MeasureProviders {
-  hebrewAuthor: (englishName: string) => Promise<string | null>;
+  hebrewAuthor?: (englishName: string) => Promise<string | null>;
+  /** All Hebrew names of an English author; takes precedence over `hebrewAuthor`. */
+  hebrewNames?: (englishName: string) => Promise<string[]>;
   searchBooks: (
     query: string,
     limit: number,
@@ -80,6 +89,8 @@ export interface WorkDecision {
   class: EvidenceClass;
   /** Only set when asked for with `withBook`. */
   book?: { simania_id: number; title: string };
+  /** Only set when asked for with `withName`: the name the book was found under. */
+  hebrewName?: string;
 }
 
 export interface WikidataWorkEntity {
@@ -103,6 +114,8 @@ export interface UnlinkedWorkDecision {
   class: UnlinkedWorkClass;
   via?: "existing" | "wikidata_he";
   hebrewLabel?: string;
+  /** Only set with `withName`, on an `existing`-route decision. */
+  hebrewName?: string;
 }
 
 export interface UnlinkedEvidenceProviders extends MeasureProviders {
@@ -276,13 +289,6 @@ function simaniaId(book: SimaniaBook): number | null {
   return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
-function stripTitle(title: string): string {
-  return title
-    .replace(/\(.*?\)|:.*$/g, "")
-    .replace(/^the\s+/i, "")
-    .trim();
-}
-
 /** Select an evenly spaced, deterministic sample from works ordered by id. */
 export function sampleLinkedWorks<T>(works: readonly T[], n: number): T[] {
   if (n <= 0 || works.length === 0) return [];
@@ -382,15 +388,21 @@ export async function decideMissedTranslation(
   work: Pick<InUseWork, "original_title" | "original_authors">,
   linkedSimaniaIds: ReadonlySet<number>,
   providers: MeasureProviders,
-  options: { withBook?: boolean } = {},
+  options: { withBook?: boolean; withName?: boolean } = {},
 ): Promise<WorkDecision> {
   try {
     const englishAuthor = work.original_authors?.[0]?.trim() ?? "";
     if (!englishAuthor) {
       return { missed: false, failed: false, class: "no_english_author" };
     }
-    const hebrewAuthor = await providers.hebrewAuthor(englishAuthor);
-    if (!hebrewAuthor) {
+    let names: string[];
+    if (providers.hebrewNames) {
+      names = await providers.hebrewNames(englishAuthor);
+    } else if (providers.hebrewAuthor) {
+      const answer = await providers.hebrewAuthor(englishAuthor);
+      names = answer ? [answer] : [];
+    } else names = [];
+    if (names.length === 0) {
       return { missed: false, failed: false, class: "no_hebrew_author" };
     }
     const ctx: TitleContext = {};
@@ -404,58 +416,48 @@ export async function decideMissedTranslation(
       );
     }
 
-    const books = new Map<number, string>();
-    const query = authorQuery(hebrewAuthor);
+    // Union over all names; a book keeps the first name it was found under.
+    const books = new Map<number, { title: string; name: string }>();
     let listed = 0;
     let truncated = false;
-    for (let offset = 0; offset < 300; offset += 50) {
-      const page = await providers.searchBooks(query, 50, offset);
-      listed += page.length;
-      for (const book of page) {
-        const id = simaniaId(book);
-        if (
-          id !== null && !linkedSimaniaIds.has(id) && HEBREW.test(book.title) &&
-          similarity(hebrewAuthor, book.author ?? "") >= 0.6
-        ) {
-          books.set(id, book.title);
+    for (const name of names) {
+      const query = authorQuery(name);
+      for (let offset = 0; offset < 300; offset += 50) {
+        const page = await providers.searchBooks(query, 50, offset);
+        listed += page.length;
+        for (const book of page) {
+          const id = simaniaId(book);
+          if (
+            id !== null && !linkedSimaniaIds.has(id) &&
+            HEBREW.test(book.title) &&
+            similarity(name, book.author ?? "") >= 0.6 && !books.has(id)
+          ) {
+            books.set(id, { title: book.title, name });
+          }
         }
+        if (page.length < 50) break;
+        if (offset + 50 >= 300) truncated = true;
       }
-      if (page.length < 50) break;
-      if (offset + 50 >= 300) truncated = true;
     }
 
     let unbridged = false;
-    for (const [bookId, title] of books) {
+    for (const [bookId, { title, name }] of books) {
       const [nli, wikidata] = await Promise.all([
-        providers.nliOriginal(title, hebrewAuthor),
+        providers.nliOriginal(title, name),
         providers.wikidataOriginal(title),
       ]);
       for (const original of [nli?.title, wikidata?.title]) {
         if (!original) continue;
-        if (titleBlock(work.original_title, original, ctx)) continue;
-        if (sameOrSubtitle(work.original_title, original)) {
-          return options.withBook
-            ? {
-              missed: true,
-              failed: false,
-              class: "missed",
-              book: { simania_id: bookId, title },
-            }
-            : { missed: true, failed: false, class: "missed" };
-        }
-        const score = Math.max(
-          similarity(work.original_title, original),
-          similarity(stripTitle(work.original_title), stripTitle(original)),
-        );
-        if (score >= 0.6) {
-          return options.withBook
-            ? {
-              missed: true,
-              failed: false,
-              class: "missed",
-              book: { simania_id: bookId, title },
-            }
-            : { missed: true, failed: false, class: "missed" };
+        if (titleMatches(work.original_title, original, ctx)) {
+          return {
+            missed: true,
+            failed: false,
+            class: "missed",
+            ...(options.withBook
+              ? { book: { simania_id: bookId, title } }
+              : {}),
+            ...(options.withName ? { hebrewName: name } : {}),
+          };
         }
       }
       if (!nli?.title && !wikidata?.title) unbridged = true;
@@ -518,12 +520,13 @@ export async function classifyUnlinkedWork(
   },
   linkedSimaniaIds: ReadonlySet<number>,
   providers: UnlinkedEvidenceProviders,
+  options: { withName?: boolean } = {},
 ): Promise<UnlinkedWorkDecision> {
   const existing = await decideMissedTranslation(
     work,
     linkedSimaniaIds,
     providers,
-    { withBook: true },
+    { withBook: true, withName: options.withName },
   );
   if (existing.missed) {
     try {
@@ -532,7 +535,13 @@ export async function classifyUnlinkedWork(
         [existing.book!.simania_id],
         providers,
       );
-      return { class: found, via: "existing" };
+      return {
+        class: found,
+        via: "existing",
+        ...(existing.hebrewName !== undefined
+          ? { hebrewName: existing.hebrewName }
+          : {}),
+      };
     } catch {
       return { class: "failed" };
     }
@@ -676,6 +685,10 @@ export interface RunDeps {
   providers: UnlinkedEvidenceProviders;
   wrongLinkProviders: WrongLinkProviders;
   hebrewProviders: HebrewMeasureProviders;
+  authorStore: (sql: Sql) => AuthorStore;
+  wikidataHebrewAuthors: (names: string[]) => Promise<Map<string, string[]>>;
+  hebrewAuthorBySound: (englishName: string) => Promise<string | null>;
+  now: () => Date;
   log: (message: string) => void;
   error: (message: string) => void;
 }
@@ -688,7 +701,6 @@ const runDefaults: RunDeps = {
   loadEditionWork,
   loadSiblingTitles,
   providers: {
-    hebrewAuthor: wikidataHebrewAuthorStrict,
     searchBooks,
     nliOriginal,
     wikidataOriginal,
@@ -696,6 +708,11 @@ const runDefaults: RunDeps = {
   },
   wrongLinkProviders: { bookDetails, nliOriginal },
   hebrewProviders: { bookDetails, nliOriginal, wikidataOriginal },
+  authorStore: (sql) => sqlAuthorStore(sql),
+  wikidataHebrewAuthors,
+  hebrewAuthorBySound: (englishName) =>
+    hebrewAuthorBySound(englishName, searchBooks),
+  now: () => new Date(),
   log: console.log,
   error: console.error,
 };
@@ -782,6 +799,61 @@ function parseArgs(args: string[]): MeasureArgs | null {
   return { wrong, hebrew, all, sample, cacheDir, out, resume };
 }
 
+/**
+ * Hebrew names from the shared module. The store is read-only: every write is
+ * a no-op, so measure never writes to the database.
+ */
+async function defaultHebrewNames(
+  sql: Sql,
+  works: readonly Pick<InUseWork, "original_authors">[],
+  deps: Pick<
+    RunDeps,
+    "authorStore" | "wikidataHebrewAuthors" | "hebrewAuthorBySound" | "now"
+  >,
+): Promise<(englishName: string) => Promise<string[]>> {
+  const base = deps.authorStore(sql);
+  const store: AuthorStore = {
+    ...base,
+    create: () => Promise.resolve(crypto.randomUUID()),
+    addNames: () => Promise.resolve(),
+    merge: () => Promise.resolve(),
+    markWikidataChecked: () => Promise.resolve(),
+    markSoundChecked: () => Promise.resolve(),
+  };
+  const firsts = works
+    .map((work) => work.original_authors?.[0]?.trim() ?? "")
+    .filter((name) => nameKey(name));
+  const { unknown } = await pickUnknownAuthors(firsts, store, deps.now);
+  let answers = new Map<string, string[]>();
+  let batchError: unknown = null;
+  if (unknown.length > 0) {
+    try {
+      answers = await deps.wikidataHebrewAuthors(unknown);
+    } catch (error) {
+      batchError = error;
+    }
+  }
+  const memo = new Map<string, Promise<string[]>>();
+  return (englishName) => {
+    let hit = memo.get(englishName);
+    if (!hit) {
+      hit = resolveHebrewNames(englishName, {
+        store,
+        soundStore: store,
+        wikidataAnswers: (name) => {
+          if (batchError !== null && unknown.includes(name)) throw batchError;
+          return answers.get(name);
+        },
+        sound: deps.hebrewAuthorBySound,
+        now: deps.now,
+      });
+      memo.set(englishName, hit);
+      hit.catch(() => memo.delete(englishName));
+    }
+    return hit;
+  };
+}
+
 export async function main(
   argsOrOverrides: string[] | Partial<RunDeps> = Deno.args,
   overrides: Partial<RunDeps> = {},
@@ -849,6 +921,9 @@ export async function main(
       : sampleLinkedWorks(unlinked, requested.sample);
     const measureProviders: UnlinkedEvidenceProviders = {
       ...deps.providers,
+      ...(deps.providers.hebrewNames || deps.providers.hebrewAuthor
+        ? {}
+        : { hebrewNames: await defaultHebrewNames(sql, checkedUnlinked, deps) }),
       siblingTitles: deps.providers.siblingTitles ??
         ((author, title) => deps.loadSiblingTitles(sql!, author, title)),
     };
@@ -861,6 +936,9 @@ export async function main(
       JSON.stringify({
         title: checkedUnlinked[index].original_title,
         class: decision.class,
+        ...(decision.hebrewName !== undefined
+          ? { hebrew_name: decision.hebrewName }
+          : {}),
       }),
     ];
     const record = (
@@ -887,6 +965,7 @@ export async function main(
         checkedUnlinked[index],
         linked,
         providers,
+        { withName: true },
       );
       results.push(decision);
       runOut?.write(index, workLine(index, decision));
@@ -902,6 +981,7 @@ export async function main(
         checkedUnlinked[index],
         linked,
         providers,
+        { withName: true },
       );
       results[index] = decision;
       runOut?.write(index, workLine(index, decision), true);
