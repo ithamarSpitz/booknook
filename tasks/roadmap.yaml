@@ -2076,7 +2076,7 @@ sprints:
         depends_on:
         - S62-T1
   S63-adaptation-tail:
-    name: Graphic novel / manga / comic out of the R1 format-tail exemption (an adaptation is a different work)
+    name: Title-rule fixes from the link audit (adaptation, descriptor subtitles, shared_prefix spelling, numeral forms)
     tasks:
       S63-T1:
         file: tasks/sprint-63-adaptation-tail/01-adaptation-tail.md
