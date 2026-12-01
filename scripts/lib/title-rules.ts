@@ -10,6 +10,7 @@ export type TitleVerdict = "agree" | "differ" | "unknown";
 export type TitleRule =
   | "exact"
   | "subtitle_only"
+  | "adaptation"
   | "numeral"
   | "omnibus"
   | "companion"
@@ -159,10 +160,11 @@ export function titleNumbers(title: string): number[] {
     .replace(/[\u0591-\u05c7]/g, "");
   const found = new Set<number>();
 
-  for (const run of text.match(/\d+/g) ?? []) found.add(Number(run));
-
-  const tokens = text.match(/[\p{L}]+|\d+/gu) ?? [];
+  const tokens = text.match(/[\p{L}\p{N}]+/gu) ?? [];
   tokens.forEach((word, i) => {
+    if (/^\d+$/.test(word)) found.add(Number(word));
+    const ordinal = word.match(/^(\d+)(?:st|nd|rd|th)$/i);
+    if (ordinal) found.add(Number(ordinal[1]));
     const roman = ROMAN[word];
     if (roman !== undefined) {
       const single = word === "V" || word === "X";
@@ -240,7 +242,35 @@ function splitSameOrSubtitle(title: string): { main: string; tail: string } {
   };
 }
 
+function seriesPositionSubtitle(long: string, short: string): boolean {
+  const colon = String(long ?? "").indexOf(":");
+  if (colon < 0) return false;
+  const headWords = rawWords(long.slice(0, colon));
+  if (headWords.length < 2) return false;
+  const position = headWords[headWords.length - 1];
+  if (!/^\d+$/.test(position) && !(position.toUpperCase() in ROMAN)) {
+    return false;
+  }
+  const tail = long.slice(colon + 1).trim();
+  return titleNumbers(tail).length === 0 &&
+    titleNumbers(short).length === 0 && norm(tail) === norm(short);
+}
+
+function adaptWords(text: string): boolean {
+  return /\b(graphic novel|manga|comics?)\b/.test(
+    rawWords(text).join(" ").toLowerCase(),
+  );
+}
+
+function adaptationConflict(a: string, b: string): boolean {
+  return (adaptWords(splitMain(a).tail) && !adaptWords(b)) ||
+    (adaptWords(splitMain(b).tail) && !adaptWords(a));
+}
+
 function numeralConflict(a: string, b: string): boolean {
+  if (seriesPositionSubtitle(a, b) || seriesPositionSubtitle(b, a)) {
+    return false;
+  }
   const na = titleNumbers(a);
   const nb = titleNumbers(b);
   const same = na.length === nb.length && na.every((n, i) => n === nb[i]);
@@ -306,8 +336,24 @@ function overlapGate(phraseSide: string, plainSide: string): boolean {
 function companionConflict(a: string, b: string): boolean {
   const pa = companionPhrases(a);
   const pb = companionPhrases(b);
-  return ([...pa].some((p) => !pb.has(p)) && overlapGate(a, b)) ||
-    ([...pb].some((p) => !pa.has(p)) && overlapGate(b, a));
+  const conflicts = (
+    phraseSide: string,
+    plainSide: string,
+    phrases: Set<string>,
+    otherPhrases: Set<string>,
+  ): boolean => {
+    if (![...phrases].some((p) => !otherPhrases.has(p))) return false;
+    if (!overlapGate(phraseSide, plainSide)) return false;
+    const { main, tail } = splitMain(phraseSide);
+    const tailWords = rawWords(tail).map((word) => word.toLowerCase());
+    const descriptorSubtitle = tail && norm(main) &&
+      norm(main) === norm(mainOf(plainSide)) &&
+      companionPhrases(main).size === 0 &&
+      (tailWords[0] === "a" || tailWords[0] === "an") &&
+      !overlapGate(tail, main);
+    return !descriptorSubtitle;
+  };
+  return conflicts(a, b, pa, pb) || conflicts(b, a, pb, pa);
 }
 
 // ------------------------------------------------------- omnibus: split
@@ -328,6 +374,11 @@ function splitOmnibus(workTitle: string, candidate: string): boolean {
   const text = String(workTitle ?? "");
   const m = / (?:&|\/|\+|and) /i.exec(text);
   if (!m) return false;
+  const splitAt = text.search(SPLIT);
+  if (
+    splitAt >= 0 && m.index > splitAt && norm(mainOf(workTitle)) &&
+    norm(mainOf(workTitle)) === norm(mainOf(candidate))
+  ) return false;
   const parts = [text.slice(0, m.index), text.slice(m.index + m[0].length)]
     .map((p) => p.trim());
   const sig = parts.map(significantWords);
@@ -356,8 +407,8 @@ function numberValues(words: string[]): number[] {
 }
 
 function sharedPrefixConflict(a: string, b: string): boolean {
-  const wa = normWords(a);
-  const wb = normWords(b);
+  const wa = normWords(a.replace(/['’ʼ]/g, ""));
+  const wb = normWords(b.replace(/['’ʼ]/g, ""));
   let k = 0;
   while (k < wa.length && k < wb.length && wa[k] === wb[k]) k++;
   if (k < 2 || k === wa.length || k === wb.length) return false;
@@ -367,6 +418,7 @@ function sharedPrefixConflict(a: string, b: string): boolean {
   const sb = rb.join(" ").replace(/s$/, "");
   if (sa === sb) return false;
   if (similarity(ra.join(" "), rb.join(" ")) >= 0.6) return false;
+  if (spellingVariant(ra, rb)) return false;
   // The same number written two ways ("two" / "2") is not a different work.
   if (ra.every(numberLike) && rb.every(numberLike)) {
     const va = numberValues(ra);
@@ -381,7 +433,6 @@ function sharedPrefixConflict(a: string, b: string): boolean {
 // Longer phrases precede their single-word suffixes.
 const FORMAT_TAILS = [
   "a novel",
-  "graphic novel",
   "novel",
   "illustrated",
   "edition",
@@ -428,6 +479,13 @@ function levenshtein(a: string, b: string): number {
   return previous[b.length];
 }
 
+function spellingVariant(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((word, i) =>
+    word === b[i] ||
+    (word.length >= 4 && b[i].length >= 4 && levenshtein(word, b[i]) <= 2)
+  );
+}
+
 function sharedSuffixConflict(a: string, b: string): boolean {
   const wa = normWords(a);
   const wb = normWords(b);
@@ -442,22 +500,18 @@ function sharedSuffixConflict(a: string, b: string): boolean {
   const sa = ha.join(" ");
   const sb = hb.join(" ");
   if (sa.replace(/s$/, "") === sb.replace(/s$/, "")) return false;
-  const spellingVariant = ha.length === hb.length &&
-    ha.every((w, i) =>
-      w === hb[i] ||
-      (w.length >= 4 && hb[i].length >= 4 && levenshtein(w, hb[i]) <= 2)
-    );
-  return !spellingVariant && similarity(sa, sb) < 0.6;
+  return !spellingVariant(ha, hb) && similarity(sa, sb) < 0.6;
 }
 
 // ------------------------------------------------------------------ rules
 
-/** A step-2 rule that forbids the match, or null. Order: numeral, omnibus, companion, shared_prefix, extension, shared_suffix. */
+/** A step-2 rule that forbids the match, or null. Order: adaptation, numeral, omnibus, companion, shared_prefix, extension, shared_suffix. */
 export function titleBlock(
   workTitle: string,
   candidate: string,
   ctx: TitleContext = {},
 ): TitleRule | null {
+  if (adaptationConflict(workTitle, candidate)) return "adaptation";
   if (numeralConflict(workTitle, candidate)) return "numeral";
   if (
     isOmnibus(workTitle, ctx.siblingTitles ?? []) &&
@@ -480,6 +534,7 @@ function tailIsSeriesPosition(tail: string): boolean {
 }
 
 function tailIsPlain(tail: string, short: string): boolean {
+  if (adaptWords(tail) && !adaptWords(short)) return false;
   if (companionPhrases(tail).size > 0 || hasOmnibusMarker(tail)) return false;
   const words = rawWords(tail).map((word) => word.toLowerCase());
   const startsAddedWorks = words.length > 1 &&
@@ -498,6 +553,10 @@ export function sameOrSubtitle(
   const a = norm(workTitle);
   const b = norm(candidate);
   if (a && a === b) return "exact";
+  if (
+    seriesPositionSubtitle(workTitle, candidate) ||
+    seriesPositionSubtitle(candidate, workTitle)
+  ) return "subtitle_only";
   for (
     const [long, short] of [[workTitle, candidate], [candidate, workTitle]]
   ) {
@@ -506,6 +565,19 @@ export function sameOrSubtitle(
       tail && norm(main) && norm(main) === norm(short) &&
       tailIsPlain(tail, short)
     ) return "subtitle_only";
+    const colon = String(long ?? "").indexOf(":");
+    if (colon >= 0) {
+      const cMain = long.slice(0, colon);
+      const cTail = long.slice(colon + 1);
+      const tailWords = rawWords(cTail).map((word) => word.toLowerCase());
+      if (
+        norm(cMain) && norm(cMain) === norm(short) &&
+        companionPhrases(cTail).size > 0 &&
+        (tailWords[0] === "a" || tailWords[0] === "an") &&
+        !overlapGate(cTail, short) && !hasOmnibusMarker(cTail) &&
+        !adaptWords(cTail) && titleNumbers(cTail).length === 0
+      ) return "subtitle_only";
+    }
   }
   return null;
 }
