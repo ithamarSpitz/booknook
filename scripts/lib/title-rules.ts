@@ -14,6 +14,8 @@ export type TitleRule =
   | "omnibus"
   | "companion"
   | "shared_prefix"
+  | "extension"
+  | "shared_suffix"
   | "not_english"
   | "similar"
   | "dissimilar";
@@ -316,7 +318,8 @@ function splitOmnibus(workTitle: string, candidate: string): boolean {
     .map((p) => p.trim());
   const sig = parts.map(significantWords);
   const [n1, n2] = [sig[0].length, sig[1].length];
-  if (!((n1 >= 2 && n2 >= 1) || (n1 >= 1 && n2 >= 2))) return false;
+  const strong = m[0] === " / " || m[0] === " & ";
+  if (n1 < 1 || n2 < 1 || (!strong && n1 < 2 && n2 < 2)) return false;
   const agreeing = parts.filter((p) => agreesWithPart(p, candidate)).length;
   if (agreeing !== 1) return false;
   if (sameOrSubtitle(workTitle, candidate) !== null) return false;
@@ -359,9 +362,83 @@ function sharedPrefixConflict(a: string, b: string): boolean {
   return true;
 }
 
+// --------------------------------------------------------------- extension
+
+// Longer phrases precede their single-word suffixes.
+const FORMAT_TAILS = [
+  "a novel",
+  "graphic novel",
+  "novel",
+  "illustrated",
+  "edition",
+  "unabridged",
+  "complete",
+].map((tail) => tail.split(" "));
+
+function extensionConflict(work: string, candidate: string): boolean {
+  if (SPLIT.test(work) || SPLIT.test(candidate)) return false;
+  const wa = normWords(work);
+  const wb = normWords(candidate);
+  if (wb.length <= wa.length || !wa.every((w, i) => w === wb[i])) {
+    return false;
+  }
+  let extra = wb.slice(wa.length);
+  while (extra.length > 0) {
+    const tail = FORMAT_TAILS.find((words) =>
+      words.length <= extra.length &&
+      words.every((w, i) => w === extra[extra.length - words.length + i])
+    );
+    if (!tail) break;
+    extra = extra.slice(0, -tail.length);
+  }
+  if (extra.length === 0) return false;
+  return !(extra.length === 3 && extra[0] === "and" &&
+    extra[1] === "other" && extra[2].endsWith("s"));
+}
+
+// ----------------------------------------------------------- shared suffix
+
+function levenshtein(a: string, b: string): number {
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j++) {
+      current[j] = Math.min(
+        current[j - 1] + 1,
+        previous[j] + 1,
+        previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+    }
+    previous = current;
+  }
+  return previous[b.length];
+}
+
+function sharedSuffixConflict(a: string, b: string): boolean {
+  const wa = normWords(a);
+  const wb = normWords(b);
+  let k = 0;
+  while (
+    k < wa.length && k < wb.length &&
+    wa[wa.length - 1 - k] === wb[wb.length - 1 - k]
+  ) k++;
+  if (k < 2 || k === wa.length || k === wb.length) return false;
+  const ha = wa.slice(0, -k);
+  const hb = wb.slice(0, -k);
+  const sa = ha.join(" ");
+  const sb = hb.join(" ");
+  if (sa.replace(/s$/, "") === sb.replace(/s$/, "")) return false;
+  const spellingVariant = ha.length === hb.length &&
+    ha.every((w, i) =>
+      w === hb[i] ||
+      (w.length >= 4 && hb[i].length >= 4 && levenshtein(w, hb[i]) <= 2)
+    );
+  return !spellingVariant && similarity(sa, sb) < 0.6;
+}
+
 // ------------------------------------------------------------------ rules
 
-/** A step-2 rule that forbids the match, or null. Order: numeral, omnibus, companion, shared_prefix. */
+/** A step-2 rule that forbids the match, or null. Order: numeral, omnibus, companion, shared_prefix, extension, shared_suffix. */
 export function titleBlock(
   workTitle: string,
   candidate: string,
@@ -375,6 +452,8 @@ export function titleBlock(
   if (splitOmnibus(workTitle, candidate)) return "omnibus";
   if (companionConflict(workTitle, candidate)) return "companion";
   if (sharedPrefixConflict(workTitle, candidate)) return "shared_prefix";
+  if (extensionConflict(workTitle, candidate)) return "extension";
+  if (sharedSuffixConflict(workTitle, candidate)) return "shared_suffix";
   return null;
 }
 

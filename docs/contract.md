@@ -883,28 +883,30 @@ Measured on 2026-11-26 (local DB copy, `rematch:cached --concurrency 4 --cache-d
 
 ```ts
 type TitleVerdict = "agree" | "differ" | "unknown";
-type TitleRule = "exact" | "subtitle_only" | "numeral" | "omnibus" | "companion" | "shared_prefix" | "not_english" | "similar" | "dissimilar";
+type TitleRule = "exact" | "subtitle_only" | "numeral" | "omnibus" | "companion" | "shared_prefix" | "extension" | "shared_suffix" | "not_english" | "similar" | "dissimilar";
 interface TitleContext { siblingTitles?: string[] }  // original_title of other works by the same author
 titleNumbers(title): number[]            // sorted, unique
 looksEnglish(title): boolean
-titleBlock(work, candidate, ctx?): TitleRule | null   // numeral, omnibus, companion or shared_prefix, in that order
+titleBlock(work, candidate, ctx?): TitleRule | null   // numeral, omnibus, companion, shared_prefix, extension, shared_suffix, in that order
 sameOrSubtitle(work, candidate): "exact" | "subtitle_only" | null
 titleVerdict(work, candidate, ctx?): { verdict, rule, score }
 ```
 
 Decision order of `titleVerdict` (the first step that fires wins):
 1. `sameOrSubtitle` gives `agree` (`exact` or `subtitle_only`). A subtitle-only tail carries no companion phrase or omnibus marker. A series-position number may be its only extra content, with or without a marker word (`Book One`, `Volume 2`, `#3`, `Part Two`), when the other title has no number.
-2. `titleBlock` gives `differ`:
+2. `titleBlock` gives `differ`, in order: numeral, omnibus, companion, shared_prefix, extension, shared_suffix:
    - `numeral`: the titles carry conflicting numbers (digits, roman numerals, English number words next to a marker word, Hebrew ordinals, Hebrew letter numerals). In the same script, numbers conflict when both titles carry numbers and their sets differ, or when exactly one title carries numbers and at least one is in its main part (before the first `:`, `,`, ` - `, ` – ` or `(`). A number found only in one title's tail is a series-position marker and does not conflict with a title that has no number. Across scripts it is a conflict only when both sides carry numbers and the sets differ.
-   - `omnibus`: the work title is a box set, omnibus, trilogy, collection, complete series or a "books N-M" range, or it splits on "and" / "&" / "+" into parts that each match a sibling title. An omnibus only matches the same omnibus. Without sibling titles, the sibling rule never fires. The split rule (S55b) works without siblings:
+   - `omnibus`: the work title is a box set, omnibus, trilogy, collection, complete series or a "books N-M" range, or it splits on "and" / "&" / "+" into parts that each match a sibling title. An omnibus only matches the same omnibus. Without sibling titles, the sibling rule never fires. The split rule (S55c) works without siblings:
      1. Split the work title at the leftmost " & ", " / ", " + " or " and " (case-insensitive) into exactly two parts.
-     2. It applies only when one part has >= 2 significant words and the other >= 1. A significant word is a normalised word longer than 2 characters, other than "the" and "and". Two one-word parts never split.
+     2. For " / " or " & ", each part needs >= 1 significant word. For " and " or " + ", one part needs >= 2 significant words and the other >= 1. A significant word is a normalised word longer than 2 characters, other than "the" and "and".
      3. The candidate agrees with a part when `sameOrSubtitle(part, candidate)` is not null, or `max(similarity(part, candidate), similarity(main(part), main(candidate))) >= 0.6`.
      4. The candidate agrees with the whole when `sameOrSubtitle(work, candidate)` is not null, or every significant word of both parts appears in the candidate.
      5. The rule returns `omnibus` only when the candidate agrees with exactly one part and does not agree with the whole.
      Known trade-off: a series name alone against "<series name> and the <title>" is blocked (safe direction).
    - `companion`: one title has a companion phrase that the other lacks. The phrases are exactly "history of", "companion to", "guide to", "making of", "art of" and "notes on" (case-insensitive whole words, without a leading "The"). A phrase on both sides does not count. Overlap gate: the rule fires only when every significant word of the phrase-free side appears among the words of the phrase side (the companion is about that title).
    - `shared_prefix`: the titles share two or more leading words and both remainders are non-empty but dissimilar (similarity < 0.6), as with sibling stories or books of one series. Remainders that are identical after lowercasing and stripping one trailing "s" are equal (no conflict); nothing broader.
+   - `extension`: neither title contains a separator (`:`, `,`, `(`, ` - ` or ` – `), and the candidate's normalised words start with all the work's normalised words in order, followed by at least one extra word. Strip format tails repeatedly from the end of the extra words as whole words: "a novel", "novel", "graphic novel", "illustrated", "edition", "unabridged", "complete". Match longer phrases before their single-word suffixes. If nothing remains, there is no conflict. If what remains is exactly "and other <word>" and that word ends in "s", there is also no conflict: the edition contains the work. Otherwise return `extension`. This is one-directional; a shorter candidate never fires it. Known trade-off: an original recorded in a longer form without a separator is blocked (safe direction).
+   - `shared_suffix`: the normalised titles share k >= 2 identical trailing words, with k smaller than both word counts. The heads before that suffix must differ after lowercasing, joining and stripping one trailing "s", and their similarity must be < 0.6. Spelling-variant exemption: when the heads have the same word count and each differing word pair has both words >= 4 letters and Levenshtein distance <= 2, there is no conflict. Equal word pairs require no spelling check.
 3. A candidate that does not look English (non-Latin script, or no English function word) gives `unknown` (`not_english`). A single English word that is not an exact match is therefore `unknown` by design.
 4. Otherwise `agree` (`similar`) when the score is >= 0.6 or every significant work word appears in the candidate, else `differ` (`dissimilar`). `score` is 1 for `exact` / `subtitle_only` and 0 for a block or unknown.
 

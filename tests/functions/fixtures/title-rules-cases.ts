@@ -52,7 +52,7 @@ export const TITLE_CASES: TitleCase[] = [
   { name: "empty remainder, plain subtitle", work: "Hollow Crown", candidate: "Hollow Crown: The Iron Gate", match: true, verdict: "agree", rule: "subtitle_only" },
   { name: "empty remainder, numeral tail", work: "Hollow Crown", candidate: "Hollow Crown: Part 2", match: true, verdict: "agree", rule: "subtitle_only" },
   { name: "empty remainder, companion tail", work: "Hollow Crown", candidate: "Hollow Crown: The History of Iron Gate", match: false, verdict: "differ", rule: "companion" },
-  { name: "empty remainder, no separator", work: "Hollow Crown", candidate: "Hollow Crown Chronicles", match: true, verdict: "unknown", rule: "not_english" },
+  { name: "empty remainder, no separator", work: "Hollow Crown", candidate: "Hollow Crown Chronicles", match: false, verdict: "differ", rule: "extension" },
   // Subtitle and article
   { name: "subtitle only", work: "Orrin, Prince of Ash", candidate: "Orrin", match: true, verdict: "agree", rule: "subtitle_only" },
   { name: "article only", work: "The Glass Wing", candidate: "Glass Wing", match: true, verdict: "agree", rule: "exact" },
@@ -81,4 +81,16 @@ export const TITLE_CASES: TitleCase[] = [
   { name: "split: two one-word parts never split", work: "Quill and Lantern", candidate: "Quill and Lantern", match: true, verdict: "agree", rule: "exact" },
   { name: "split: two-word parts vs part 2", work: "Ember Tide & Glass Wing", candidate: "Glass Wing", match: false, verdict: "differ", rule: "omnibus" },
   { name: "split: one-word first part vs part 2", work: "Ember & Glass Wing", candidate: "Glass Wing", match: false, verdict: "differ", rule: "omnibus" },
+  // S55c: separator-aware split, extension and shared suffix
+  { name: "split: slash one-word parts", work: "Quill / Lantern", candidate: "Quill", match: false, verdict: "differ", rule: "omnibus" },
+  { name: "split: ampersand one-word parts", work: "Quill & Lantern", candidate: "Lantern", match: false, verdict: "differ", rule: "omnibus" },
+  { name: "split: and one-word part alone", work: "Quill and Lantern", candidate: "Quill", match: false, verdict: "unknown", rule: "not_english" },
+  { name: "extension: trailing sequel", work: "Ember Tide", candidate: "Ember Tide Returns", match: false, verdict: "differ", rule: "extension" },
+  { name: "extension: novel format", work: "Ember Tide Lantern", candidate: "Ember Tide Lantern A Novel", match: true, verdict: "agree", rule: "similar" },
+  { name: "extension: other tales", work: "Ember Tide", candidate: "Ember Tide and Other Tales", match: false, verdict: "agree", rule: "similar" },
+  { name: "extension: separated tail", work: "Ember Tide", candidate: "Ember Tide: Returns", match: true, verdict: "agree", rule: "subtitle_only" },
+  { name: "extension: shorter candidate", work: "Ember Tide Returns", candidate: "Ember Tide", match: true, verdict: "unknown", rule: "not_english" },
+  { name: "suffix: different heads", work: "Zorven of Ember Vale", candidate: "Plitha of Ember Vale", match: false, verdict: "differ", rule: "shared_suffix" },
+  { name: "suffix: spelling variant", work: "Zorven of Ember Vale", candidate: "Zorvan of Ember Vale", match: true, verdict: "agree", rule: "similar" },
+  { name: "suffix: short heads", work: "Zab of Ember Vale", candidate: "Zed of Ember Vale", match: false, verdict: "differ", rule: "shared_suffix" },
 ];

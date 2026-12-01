@@ -115,3 +115,86 @@ Deno.test("titleVerdict scores: 1 for exact, 0 for a block or unknown", () => {
   assertEquals(titleVerdict("Queen Mara IV", "Queen Mara V").score, 0);
   assertEquals(titleVerdict("The Glass Wing", "El ala de cristal").score, 0);
 });
+
+Deno.test("extension strips whole format tails repeatedly before the plural exemption", () => {
+  for (
+    const tail of [
+      "A Novel",
+      "Novel",
+      "Graphic Novel",
+      "Illustrated",
+      "Edition",
+      "Unabridged",
+      "Complete",
+      "Graphic Novel Illustrated Edition Complete",
+      "and Other Tales Illustrated Edition",
+    ]
+  ) {
+    assertEquals(titleBlock("Ember Tide", `Ember Tide ${tail}`), null, tail);
+  }
+  for (
+    const tail of [
+      "Returns A Novel",
+      "Novelty",
+      "Editions",
+      "and Other Tale",
+      "and Other Tall Tales",
+      "and Other Tales Return",
+    ]
+  ) {
+    assertEquals(
+      titleBlock("Ember Tide", `Ember Tide ${tail}`),
+      "extension",
+      tail,
+    );
+  }
+  for (const separator of [":", ",", "(", " - ", " – "]) {
+    assertEquals(
+      titleBlock("Ember Tide", `Ember Tide${separator} Returns`),
+      null,
+    );
+    assertEquals(
+      titleBlock(`Ember${separator} Tide`, "Ember Tide Returns"),
+      null,
+    );
+  }
+});
+
+Deno.test("shared suffix requires two trailing words and two nonempty heads", () => {
+  assertEquals(titleBlock("Zorven Vale", "Plitha Vale"), null);
+  assertEquals(titleBlock("Zorven Ember Vale", "Ember Vale"), null);
+  assertEquals(
+    titleBlock("Zorvens of Ember Vale", "Zorven of Ember Vale"),
+    null,
+  );
+  // An equal short head word does not prevent the spelling exemption.
+  assertEquals(
+    titleBlock("My Zorven of Ember Vale", "My Zorvan of Ember Vale"),
+    null,
+  );
+  assertEquals(
+    titleBlock("Zorven of Ember Vale", "Zorban of Ember Vale"),
+    null,
+  );
+  assertEquals(
+    titleBlock("Zorven of Ember Vale", "Zo of Ember Vale"),
+    "shared_suffix",
+  );
+});
+
+Deno.test("step two retains precedence over the new conflicts", () => {
+  assertEquals(titleBlock("Ember Tide", "Ember Tide Returns 2"), "numeral");
+  assertEquals(
+    titleBlock("Ember Tide Collection", "Ember Tide Collection Returns"),
+    "omnibus",
+  );
+  assertEquals(
+    titleBlock("Ember Tide", "Ember Tide Guide to Ember Tide"),
+    "companion",
+  );
+  assertEquals(
+    titleBlock("My Ember Zorven Amber in it", "My Ember Plitha Quartz in it"),
+    "shared_prefix",
+  );
+  assertEquals(titleBlock("Quill + Lantern", "Quill"), null);
+});
