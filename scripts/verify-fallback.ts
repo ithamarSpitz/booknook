@@ -26,6 +26,7 @@ import {
 } from "./lib/fallback-compare.ts";
 import type { HebrewCandidate } from "../supabase/functions/_shared/hebrew-candidates.ts";
 import { checkHardcoverBudget } from "./lib/hardcover-budget.ts";
+import { loadVerifyCases } from "./lib/verify-cases.ts";
 
 const USAGE =
   "Usage: verify:fallback [--population|--replay-linked|--compare <before> <after>] [--min-hardcover <n>] [--force-hardcover]";
@@ -85,95 +86,6 @@ type ReplayRow = {
   original_authors: string[];
   linked: LinkedEdition[];
 };
-
-const EXPECTED_CASES: ExpectedCase[] = [
-  {
-    title: "Before We Were Strangers",
-    author: "Renee Carlino",
-    expected: [990620],
-  },
-  {
-    title: "Better Than the Movies",
-    author: "Lynn Painter",
-    expected: [1008203],
-  },
-  {
-    title: "From Lukov with Love",
-    author: "Mariana Zapata",
-    expected: [1005485],
-  },
-  { title: "The Cheat Sheet", author: "Sarah Adams", expected: [1010339] },
-  { title: "To Hate Adam Connor", author: "Ella Maise", expected: [989571] },
-  { title: "Little Bear", author: "Else Holmelund Minarik", expected: [3659] },
-  { title: "Behind Closed Doors", author: "B.A. Paris", expected: [986532] },
-  { title: "Hidden Pictures", author: "Jason Rekulak", expected: [1007788] },
-  { title: "Lexicon", author: "Max Barry", expected: [973447] },
-  {
-    title: "The Invisible Life of Addie LaRue",
-    author: "V. E. Schwab",
-    expected: [1005442],
-  },
-  {
-    title: "The Kind Worth Killing",
-    author: "Peter Swanson",
-    expected: [984972],
-  },
-  {
-    title: "The Last Thing He Told Me",
-    author: "Laura Dave",
-    expected: [1004977],
-  },
-  {
-    title: "The Overnight Guest",
-    author: "Heather Gudenkauf",
-    expected: [1024242],
-  },
-  { title: "The Woman in Cabin 10", author: "Ruth Ware", expected: [990033] },
-  { title: "The Women", author: "Kristin Hannah", expected: [1011037] },
-  { title: "Snow Crash", author: "Neal Stephenson", expected: [977074] },
-  { title: "Anxious People", author: "Fredrik Backman", expected: [1003668] },
-  {
-    title: "A Canticle for Leibowitz",
-    author: "Walter M. Miller Jr.",
-    expected: [42259, 1025481],
-  },
-  { title: "Girl in Landscape", author: "Jonathan Lethem", expected: [34027] },
-  { title: "Small Island", author: "Andrea Levy", expected: [97143] },
-  { title: "Never Lie", author: "Freida McFadden", expected: [1029088] },
-  {
-    title: "Don Quixote",
-    author: "Miguel de Cervantes Saavedra",
-    expected: [183461],
-  },
-];
-
-const GUARD_CASES: GuardCase[] = [
-  { title: "Aurora", author: "Kim Stanley Robinson", forbidden: 1013521 },
-  { title: "Behind Closed Doors", author: "B.A. Paris", forbidden: 220768 },
-  { title: "Pretty Girls", author: "Karin Slaughter", forbidden: 41212 },
-  { title: "The Only One Left", author: "Riley Sager", forbidden: 1028558 },
-  { title: "Regeneration", author: "Pat Barker", forbidden: 844 },
-  {
-    title: "The Folk of the Faraway Tree",
-    author: "Enid Blyton",
-    forbidden: 103718,
-  },
-  { title: "North Woods", author: "Daniel Mason", forbidden: 223491 },
-];
-
-const NO_DECISION_CASES: NoDecisionCase[] = [
-  { title: "The Lathe of Heaven", author: "Ursula K. Le Guin" },
-  { title: "Watchers", author: "Dean Koontz" },
-];
-
-const OPTIONAL_CASES: OptionalCase[] = [
-  { title: "Grass", author: "Sheri S. Tepper", allowed: 20895 },
-  {
-    title: "Stories of Your Life and Others",
-    author: "Ted Chiang",
-    allowed: 42098,
-  },
-];
 
 function parseEnvValue(raw: string): string {
   const value = raw.trim();
@@ -830,7 +742,25 @@ function runCompare(args: string[]): number {
   }
 }
 
+type FallbackCases = {
+  expected: ExpectedCase[];
+  guard: GuardCase[];
+  no_decision: NoDecisionCase[];
+  optional: OptionalCase[];
+};
+
 async function runCases(): Promise<number> {
+  let cases: FallbackCases;
+  try {
+    cases = await loadVerifyCases<FallbackCases>("fallback");
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    return 2;
+  }
+  const EXPECTED_CASES = cases.expected;
+  const GUARD_CASES = cases.guard;
+  const NO_DECISION_CASES = cases.no_decision;
+  const OPTIONAL_CASES = cases.optional;
   loadHardcoverApiKey();
   const results = new Map<string, ProbeResult>();
   for (

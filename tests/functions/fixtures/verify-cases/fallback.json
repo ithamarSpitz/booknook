@@ -1,0 +1,15 @@
+{
+  "expected": [
+    { "title": "Zorblat Quendry", "author": "Imaginary Author One", "expected": [900001] },
+    { "title": "Plimsy Orchard", "author": "Imaginary Author Two", "expected": [900002, 900003] }
+  ],
+  "guard": [
+    { "title": "Vexlow Harbor", "author": "Imaginary Author Three", "forbidden": 900004 }
+  ],
+  "no_decision": [
+    { "title": "Quillon Mist", "author": "Imaginary Author Four" }
+  ],
+  "optional": [
+    { "title": "Draymark Fields", "author": "Imaginary Author Five", "allowed": 900005 }
+  ]
+}

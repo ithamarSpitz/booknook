@@ -1,0 +1,17 @@
+{
+  "cases": [
+    { "hardcoverId": 910001, "label": "Fixture Alpha", "expectedSimania": 920001, "seed": null },
+    { "hardcoverId": 910002, "label": "Fixture Beta", "expectedSimania": null, "seed": "fixture-seed" },
+    { "hardcoverId": 910003, "label": "Fixture Gamma", "expectedSimania": 920003, "seed": "fixture-seed" }
+  ],
+  "seeds": {
+    "fixture-seed": {
+      "works": [
+        { "id": "seed-work-fixture", "hardcover_id": 0, "original_title": "Fixture Original", "original_authors": ["Imaginary Writer"], "similar_ids": [], "tags": {} }
+      ],
+      "editions": [
+        { "simania_id": 920009, "title": "כותרת דמיונית", "author": "סופר דמיוני", "work_id": "seed-work-fixture", "resolve_status": "nli" }
+      ]
+    }
+  }
+}
