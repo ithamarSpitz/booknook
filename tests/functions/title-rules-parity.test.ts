@@ -77,6 +77,8 @@ Deno.test("title fixture table covers every TitleRule", () => {
     omnibus: true,
     companion: true,
     shared_prefix: true,
+    extension: true,
+    shared_suffix: true,
     not_english: true,
     similar: true,
     dissimilar: true,
