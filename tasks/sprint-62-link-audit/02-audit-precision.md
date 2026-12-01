@@ -9,6 +9,7 @@ depends_on:
   - S62-T1
 allowed_paths:
   - scripts/lib/link-audit.ts
+  - scripts/link-audit.ts
   - tests/functions/link-audit-precision.test.ts
   - docs/contract.md
 context:
@@ -67,6 +68,10 @@ Fixtures are invented. `python3 /home/ubuntu/operator/s55-check-diff.py` must ex
 5. **`title_differ`:** at least one bridge original gets `titleVerdict(...).verdict === "differ"`, **and** none gets `agree`. Use the same `ctx` as today.
    - When the only verdicts are `unknown`, add the info flag **`title_unknown`**. It isn't a suspect.
 6. **Unchanged:** `non_hebrew_edition`, `adaptation_marker`, `no_original`, `suspect` (reasons 1–4 only), the CLI, its I/O and its output fields. Only the reason values and the normalised heading change.
+7. **CLI summary, the only change allowed in `scripts/link-audit.ts`.** Planner scope fix after review attempt 1, which found that the summary turns the new flags into `null`.
+   - Add `nli_record_author_differs` and `title_unknown` to the counted reasons, so the summary always prints both, as numbers.
+   - Nothing else in that file changes.
+   - Add a CLI test in `link-audit-precision.test.ts` where stubbed rows produce both flags, and assert their counts in the summary.
 
 ## Tests (new file `link-audit-precision.test.ts`; invented names and titles)
 
