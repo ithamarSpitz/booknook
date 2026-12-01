@@ -36,7 +36,7 @@ export const TITLE_CASES: TitleCase[] = [
   { name: "omnibus by marker", work: "The Ember Tide Box Set", candidate: "Ember Tide", match: false, verdict: "differ", rule: "omnibus" },
   { name: "omnibus by trilogy subtitle", work: "Ember Tide: The Complete Trilogy", candidate: "Ember Tide", match: false, verdict: "differ", rule: "omnibus" },
   { name: "omnibus by range", work: "Glass Wing, Books 1-3", candidate: "Glass Wing", match: false, verdict: "differ", rule: "omnibus" },
-  { name: "omnibus by siblings", work: "Ember Tide & Glass Wing", candidate: "Ember Tide", siblings: ["Ember Tide", "Glass Wing"], match: false, verdict: "unknown", rule: "not_english" },
+  { name: "omnibus by siblings", work: "Ember Tide & Glass Wing", candidate: "Ember Tide", siblings: ["Ember Tide", "Glass Wing"], match: false, verdict: "differ", rule: "omnibus" },
   { name: "same omnibus is exact", work: "Ember Tide Box Set", candidate: "Ember Tide Box Set", match: true, verdict: "agree", rule: "exact" },
   // Complement: a single work shaped "X and Y"
   { name: "single work X and Y, no siblings", work: "Salt & Ash", candidate: "Salt and Ash", match: true, verdict: "agree", rule: "exact" },
@@ -68,4 +68,17 @@ export const TITLE_CASES: TitleCase[] = [
   { name: "multi-word english, dissimilar", work: "The Harbor Lights", candidate: "Winter of the Crow", match: false, verdict: "differ", rule: "dissimilar" },
   { name: "multi-word english, similar", work: "Keepers of the Grey Lamp", candidate: "Keepers of the Lamp", match: true, verdict: "agree", rule: "similar" },
   { name: "every significant word covered", work: "Lamp Keeper", candidate: "The Keeper of the Old Lamp and Sea", match: false, verdict: "agree", rule: "similar" },
+  // S55b: shared_prefix plural remainder
+  { name: "plural remainder is not a conflict", work: "Amber Door at Nine Gates", candidate: "Amber Door at Nine Gate", match: true, verdict: "agree", rule: "similar" },
+  { name: "different remainders still conflict", work: "Amber Door: Rising", candidate: "Amber Door: Falling", match: false, verdict: "differ", rule: "shared_prefix" },
+  // S55b: companion overlap gate
+  { name: "companion phrase, foreign candidate without overlap", work: "The Art of Ember Tide", candidate: "Kunst von Morgen", match: false, verdict: "unknown", rule: "not_english" },
+  { name: "world of is no longer a companion phrase", work: "The World of Moss Wren Hill", candidate: "Moss Wren Hill", match: true, verdict: "unknown", rule: "not_english" },
+  // S55b: omnibus split
+  { name: "split: full title agrees", work: "Ember Tide and the Glass Wing", candidate: "Ember Tide and the Glass Wing", match: true, verdict: "agree", rule: "exact" },
+  { name: "split: series name alone is blocked", work: "Ember Tide and the Glass Wing", candidate: "Ember Tide", match: false, verdict: "differ", rule: "omnibus" },
+  { name: "split: one-word last part agrees", work: "Ember, the Glass and the Crow", candidate: "Ember, the Glass and the Crow", match: true, verdict: "agree", rule: "exact" },
+  { name: "split: two one-word parts never split", work: "Quill and Lantern", candidate: "Quill and Lantern", match: true, verdict: "agree", rule: "exact" },
+  { name: "split: two-word parts vs part 2", work: "Ember Tide & Glass Wing", candidate: "Glass Wing", match: false, verdict: "differ", rule: "omnibus" },
+  { name: "split: one-word first part vs part 2", work: "Ember & Glass Wing", candidate: "Glass Wing", match: false, verdict: "differ", rule: "omnibus" },
 ];

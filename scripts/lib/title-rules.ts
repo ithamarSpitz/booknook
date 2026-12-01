@@ -267,8 +267,6 @@ const COMPANION_PHRASES = [
   "making of",
   "art of",
   "notes on",
-  "world of",
-  "behind the",
 ];
 
 function companionPhrases(title: string): Set<string> {
@@ -276,10 +274,54 @@ function companionPhrases(title: string): Set<string> {
   return new Set(COMPANION_PHRASES.filter((p) => padded.includes(` ${p} `)));
 }
 
+/** Words longer than 2 characters, other than "the" and "and". */
+function significantWords(title: string): string[] {
+  return normWords(title).filter((w) =>
+    w.length > 2 && w !== "the" && w !== "and"
+  );
+}
+
+/** The companion is about the other title: all its significant words appear on the phrase side. */
+function overlapGate(phraseSide: string, plainSide: string): boolean {
+  const have = new Set(normWords(phraseSide));
+  return significantWords(plainSide).every((w) => have.has(w));
+}
+
 function companionConflict(a: string, b: string): boolean {
   const pa = companionPhrases(a);
   const pb = companionPhrases(b);
-  return [...pa].some((p) => !pb.has(p)) || [...pb].some((p) => !pa.has(p));
+  return ([...pa].some((p) => !pb.has(p)) && overlapGate(a, b)) ||
+    ([...pb].some((p) => !pa.has(p)) && overlapGate(b, a));
+}
+
+// ------------------------------------------------------- omnibus: split
+
+function mainOf(title: string): string {
+  return splitMain(title).main;
+}
+
+function agreesWithPart(part: string, candidate: string): boolean {
+  return sameOrSubtitle(part, candidate) !== null ||
+    Math.max(
+        similarity(part, candidate),
+        similarity(mainOf(part), mainOf(candidate)),
+      ) >= 0.6;
+}
+
+function splitOmnibus(workTitle: string, candidate: string): boolean {
+  const text = String(workTitle ?? "");
+  const m = / (?:&|\/|\+|and) /i.exec(text);
+  if (!m) return false;
+  const parts = [text.slice(0, m.index), text.slice(m.index + m[0].length)]
+    .map((p) => p.trim());
+  const sig = parts.map(significantWords);
+  const [n1, n2] = [sig[0].length, sig[1].length];
+  if (!((n1 >= 2 && n2 >= 1) || (n1 >= 1 && n2 >= 2))) return false;
+  const agreeing = parts.filter((p) => agreesWithPart(p, candidate)).length;
+  if (agreeing !== 1) return false;
+  if (sameOrSubtitle(workTitle, candidate) !== null) return false;
+  const have = new Set(normWords(candidate));
+  return !sig.flat().every((w) => have.has(w));
 }
 
 // ---------------------------------------------------------- shared prefix
@@ -304,6 +346,9 @@ function sharedPrefixConflict(a: string, b: string): boolean {
   if (k < 2 || k === wa.length || k === wb.length) return false;
   const ra = wa.slice(k);
   const rb = wb.slice(k);
+  const sa = ra.join(" ").replace(/s$/, "");
+  const sb = rb.join(" ").replace(/s$/, "");
+  if (sa === sb) return false;
   if (similarity(ra.join(" "), rb.join(" ")) >= 0.6) return false;
   // The same number written two ways ("two" / "2") is not a different work.
   if (ra.every(numberLike) && rb.every(numberLike)) {
@@ -327,6 +372,7 @@ export function titleBlock(
     isOmnibus(workTitle, ctx.siblingTitles ?? []) &&
     norm(workTitle) !== norm(candidate)
   ) return "omnibus";
+  if (splitOmnibus(workTitle, candidate)) return "omnibus";
   if (companionConflict(workTitle, candidate)) return "companion";
   if (sharedPrefixConflict(workTitle, candidate)) return "shared_prefix";
   return null;
@@ -410,9 +456,7 @@ export function titleVerdict(
     similarity(splitMain(workTitle).main, splitMain(candidate).main),
   );
   const have = new Set(normWords(candidate));
-  const significant = normWords(workTitle).filter((w) =>
-    w.length > 2 && w !== "the" && w !== "and"
-  );
+  const significant = significantWords(workTitle);
   const covered = significant.length > 0 &&
     significant.every((w) => have.has(w));
   return score >= 0.6 || covered
