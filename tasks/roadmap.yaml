@@ -2046,3 +2046,8 @@ sprints:
         stage: 2
         depends_on:
         - S60-T1
+      S60-T3:
+        file: tasks/sprint-60-page-errors/03-cache-isolation.md
+        stage: 3
+        depends_on:
+        - S60-T2
