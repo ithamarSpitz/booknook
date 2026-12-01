@@ -818,8 +818,13 @@ Measured on 2026-11-22, on 30 proposals where NLI's original disagreed with the 
 - `no_hebrew_author`;
 - `no_author_books`: the Simania author listing was empty;
 - `catalog_truncated`: the author listing hit its page cap;
-- `unbridged_books`: at least one listed book got no original from NLI or Wikidata;
-- `catalog_checked`: every listed book got an original and none matches.
+- `unbridged_books`: at least one listed book got no original from any source (NLI, Wikidata, or the Simania page, S59);
+- `catalog_checked`: every unlinked book of the author was bridged by at least one source and none matches.
+
+**Simania page original, third bridge (S59).** In `decideMissedTranslation`, a book that has neither an NLI nor a Wikidata original may get a third original from its Simania book page, through the optional provider `MeasureProviders.pageOriginal(simaniaId)`. Order: NLI, Wikidata, then the page, and the page is called only when the first two gave nothing, once per book. A page original matches only through the same `titleMatches` rules as the other two. Without the provider, behaviour is unchanged.
+- **CLI-only wiring.** `cliOverrides()` supplies `pageOriginal` (`fetchSimaniaPage` with the honest user agent, then `pageOriginal`; 404 gives null). It is never a `runDefaults` value, so tests cannot reach the network. Page fetches go through the throttled, cached client, with a page-only minimum spacing of 1000 ms (`pageSpacingMs`); the global throttle table is unchanged.
+- **Block stop.** A non-2xx other than 404, a 200 whose `<title>` elements include none containing `סימניה`, or any challenge title is a block. A block is not a per-work `failed`: the run stops at once, exits 3, logs `{"error":"simania_page_blocked", ...}`, writes no summary, and nothing retries.
+- **Page cap.** `--page-cap <n>` (default 3000) stops the run cleanly with exit 4 and `{"error":"page_cap_reached", ...}` when another fetch would exceed it. The summary reports `page_fetches` when the provider is set.
 
 Only `catalog_checked` and `no_english_author` count as fine. The output keeps `missed_rate_low` and `missed_rate_high`, and adds `missed_rate_strict_high`, which also counts every other evidence class as unknown. `hebrew_label_titles` lists only works whose class is the Hebrew-label one.
 
