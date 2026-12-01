@@ -12,6 +12,11 @@ import {
   normalize,
   similarity,
 } from "../../supabase/functions/_shared/utils.ts";
+import {
+  sameOrSubtitle,
+  titleBlock,
+  type TitleContext,
+} from "./title-rules.ts";
 
 export type RematchWork = {
   id: string;
@@ -37,6 +42,10 @@ export type RematchDeps = {
   originals(title: string, hebrewAuthor: string): Promise<string[]>;
   /** Optional: warm Wikidata answers for a page's eligible titles in one call. */
   prefetchOriginals?(titles: string[]): Promise<void>;
+  siblingTitles?(
+    englishAuthor: string,
+    workTitle: string,
+  ): Promise<string[]>;
   linkedSimaniaIds: Set<number>;
 };
 
@@ -92,7 +101,13 @@ function strip(title: string): string {
   return value.trim().replace(/^the\s+/i, "").trim();
 }
 
-export function titleMatches(englishTitle: string, original: string): boolean {
+export function titleMatches(
+  englishTitle: string,
+  original: string,
+  ctx?: TitleContext,
+): boolean {
+  if (titleBlock(englishTitle, original, ctx)) return false;
+  if (sameOrSubtitle(englishTitle, original)) return true;
   return similarity(englishTitle, original) >= TITLE_SCORE ||
     similarity(strip(englishTitle), strip(original)) >= TITLE_SCORE;
 }
@@ -130,6 +145,15 @@ export async function findCandidates(
     }
 
     const names = await deps.hebrewNames(work);
+    const ctx: TitleContext = {};
+    if (
+      deps.siblingTitles && /\s(?:and|&|\+)\s/i.test(work.original_title)
+    ) {
+      ctx.siblingTitles = await deps.siblingTitles(
+        work.original_authors?.[0]?.trim() ?? "",
+        work.original_title,
+      );
+    }
     const seen = new Set<number>();
     let checked = 0;
     for (const name of names) {
@@ -167,7 +191,9 @@ export async function findCandidates(
           checked++;
           authorBooks.push({ simania_id: id, title: book.title });
           const originals = await deps.originals(book.title, name);
-          if (originals.some((o) => titleMatches(work.original_title, o))) {
+          if (
+            originals.some((o) => titleMatches(work.original_title, o, ctx))
+          ) {
             candidates.push({ simania_id: id, via: "reverse" });
           }
         }

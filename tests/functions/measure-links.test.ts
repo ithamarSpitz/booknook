@@ -225,23 +225,30 @@ Deno.test("Wikidata entity with a different author is not accepted", async () =>
 });
 
 Deno.test("wrong-link decision covers agree, differ and unknown", async () => {
-  const work = { original_title: "The Hunger Games: Book One", simania_id: 7 };
+  const work = { original_title: "Alder Crown: Book One", simania_id: 7 };
   const details = () =>
-    Promise.resolve({ title: "משחקי הרעב", author: "סוזן קולינס" });
+    Promise.resolve({ title: "כתר האלמון", author: "רואן וייל" });
 
   assertEquals(
     await decideWrongLink(work, {
       bookDetails: details,
-      nliOriginal: () => Promise.resolve({ title: "Hunger Games" }),
+      nliOriginal: () => Promise.resolve({ title: "Alder Crown" }),
     }),
-    { result: "agree", nliTitle: "Hunger Games" },
+    { result: "agree", nliTitle: "Alder Crown" },
   );
   assertEquals(
     await decideWrongLink(work, {
       bookDetails: details,
-      nliOriginal: () => Promise.resolve({ title: "Catching Fire" }),
+      nliOriginal: () => Promise.resolve({ title: "Ember Tide" }),
     }),
-    { result: "differ", nliTitle: "Catching Fire" },
+    { result: "unknown", nliTitle: "Ember Tide" },
+  );
+  assertEquals(
+    await decideWrongLink(work, {
+      bookDetails: details,
+      nliOriginal: () => Promise.resolve({ title: "The Ember of Dawn" }),
+    }),
+    { result: "differ", nliTitle: "The Ember of Dawn" },
   );
   assertEquals(
     await decideWrongLink(work, {
@@ -250,6 +257,59 @@ Deno.test("wrong-link decision covers agree, differ and unknown", async () => {
     }),
     { result: "unknown", nliTitle: null },
   );
+});
+
+Deno.test("wrong-link summary reports the bounded wrong-rate range", async () => {
+  const works: InUseWork[] = [
+    {
+      id: "01",
+      original_title: "The Reed of Dawn",
+      original_authors: ["Rowan Vale"],
+      has_hebrew: true,
+      simania_id: 701,
+    },
+    {
+      id: "02",
+      original_title: "The Glass of Rain",
+      original_authors: ["Rowan Vale"],
+      has_hebrew: true,
+      simania_id: 702,
+    },
+    {
+      id: "03",
+      original_title: "The Harbor of Ash",
+      original_authors: ["Rowan Vale"],
+      has_hebrew: true,
+      simania_id: 703,
+    },
+  ];
+  const harness = measureHarness(works);
+  harness.deps.loadInUseWorks = () => Promise.resolve(works);
+  let nliCall = 0;
+  harness.deps.wrongLinkProviders = {
+    bookDetails: () =>
+      Promise.resolve({ title: "ספר בדוי", author: "רואן וייל" }),
+    nliOriginal: () => {
+      nliCall++;
+      if (nliCall === 1) {
+        return Promise.resolve({ title: works[0].original_title });
+      }
+      if (nliCall === 2) return Promise.resolve({ title: "The Vale of Night" });
+      return Promise.resolve(null);
+    },
+  };
+
+  assertEquals(await main(["--wrong", "3"], harness.deps), 0);
+  assertEquals(JSON.parse(harness.logs[0]).wrong_sample, {
+    n: 3,
+    agree: 1,
+    differ: 1,
+    unknown: 1,
+    wrong_link_unknown: 1,
+    wrong_rate_low: 0.3333,
+    wrong_rate_high: 0.6667,
+    differ_titles: [["The Glass of Rain", "The Vale of Night"]],
+  });
 });
 
 Deno.test("wrong-link sample keeps works 1, 4 and 7 from ten for n=3", () => {

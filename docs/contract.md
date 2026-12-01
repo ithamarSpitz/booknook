@@ -889,9 +889,9 @@ titleVerdict(work, candidate, ctx?): { verdict, rule, score }
 ```
 
 Decision order of `titleVerdict` (the first step that fires wins):
-1. `sameOrSubtitle` gives `agree` (`exact` or `subtitle_only`). A subtitle-only tail carries no number, companion phrase or omnibus marker.
+1. `sameOrSubtitle` gives `agree` (`exact` or `subtitle_only`). A subtitle-only tail carries no companion phrase or omnibus marker. A series-position number may be its only extra content, with or without a marker word (`Book One`, `Volume 2`, `#3`, `Part Two`), when the other title has no number.
 2. `titleBlock` gives `differ`:
-   - `numeral`: the titles carry different numbers (digits, roman numerals, English number words next to a marker word, Hebrew ordinals, Hebrew letter numerals). Same script: the number sets must be equal, so one side with numbers and one without is a conflict. Across scripts it is a conflict only when both sides carry numbers and the sets differ.
+   - `numeral`: the titles carry conflicting numbers (digits, roman numerals, English number words next to a marker word, Hebrew ordinals, Hebrew letter numerals). In the same script, numbers conflict when both titles carry numbers and their sets differ, or when exactly one title carries numbers and at least one is in its main part (before the first `:`, `,`, ` - `, ` – ` or `(`). A number found only in one title's tail is a series-position marker and does not conflict with a title that has no number. Across scripts it is a conflict only when both sides carry numbers and the sets differ.
    - `omnibus`: the work title is a box set, omnibus, trilogy, collection, complete series or a "books N-M" range, or it splits on "and" / "&" / "+" into parts that each match a sibling title. An omnibus only matches the same omnibus. Without sibling titles, "X and Y" is never an omnibus.
    - `companion`: one title has a companion phrase ("history of", "guide to", "art of" and similar) that the other lacks.
    - `shared_prefix`: the titles share two or more leading words and both remainders are non-empty but dissimilar (similarity < 0.6), as with sibling stories or books of one series.
@@ -899,6 +899,8 @@ Decision order of `titleVerdict` (the first step that fires wins):
 4. Otherwise `agree` (`similar`) when the score is >= 0.6 or every significant work word appears in the candidate, else `differ` (`dissimilar`). `score` is 1 for `exact` / `subtitle_only` and 0 for a block or unknown.
 
 `titleMatches`, `decideMissedTranslation`, `decideWrongLink` and `nliEnglishMismatch` all use these rules (wired in S55-T2 and S55-T3). Callers that match titles use: blocked, then no match; else `sameOrSubtitle`, then match; else their own similarity threshold.
+
+The `measure:links --wrong` summary keeps `n`, `agree`, `differ`, `unknown` and `differ_titles`, and also reports `wrong_link_unknown` (the `unknown` count), `wrong_rate_low` (`differ / n`) and `wrong_rate_high` (`(differ + unknown) / n`). Rates are rounded to four decimals and are zero when `n` is zero.
 
 New skip reason `dictionary_unconfirmed` (S55-T3): a dictionary-only proposal is kept only when the NLI original of the edition is `exact` or `subtitle_only` against the work title. Otherwise the work is skipped with this reason. It is final (not a timing class) and is never counted as a fix.
 

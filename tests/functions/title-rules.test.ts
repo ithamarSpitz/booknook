@@ -19,7 +19,7 @@ for (const c of TITLE_CASES) {
     const ctx = { siblingTitles: c.siblings ?? [] };
     const blocked = titleBlock(c.work, c.candidate, ctx);
     if (c.candidateScript === "he") {
-      assertEquals(blocked === null, c.match);
+      assertEquals(blocked, c.rule === "numeral" ? "numeral" : null);
       return;
     }
     const match = blocked
