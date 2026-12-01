@@ -13,6 +13,7 @@ allowed_paths:
   - scripts/measure-links.ts
   - tests/functions/wikidata-batch-writer.test.ts
   - tests/functions/hebrew-names-strict.test.ts
+  - tests/functions/strict-label-cli.test.ts
   - docs/contract.md
 context:
   - contract
@@ -83,9 +84,18 @@ Nothing else in the query or chunking changes. `wikidataOriginals` and `wikidata
 
 ## Wiring
 
-- **measure-links.ts.** `defaultHebrewNames` passes `strictLabel: deps.wikidataHebrewAuthorStrict`. Add a RunDeps field with the real default, and memoize per English name (it already memoizes).
-- **rematch-cached.ts.** The same: a RunDeps field with the real default, passed as `strictLabel`. A failure is noted as provider `wikidata` through the existing `memoized` note.
-- **Test safety.** Tests never call providers. Before finishing, check whether any existing test now reaches the real `wikidataHebrewAuthorStrict` default because it builds deps from `runDefaults` without overriding the new field. If one does, do not edit that test: STOP and report the list. The planner will decide the wiring.
+**Planner decision (2026-12-01), after attempts 1–3 failed 6 existing tests that reached the real strict default through `runDefaults`.** Operator, verbatim: "the real strictLabel must NOT be a runDefaults default. runDefaults gets `strictLabel: undefined` (the dep is optional, so behaviour = today). The real wikidataHebrewAuthorStrict is wired in only at the CLI entry point (the import.meta.main path / the function the npm script calls), in both rematch-cached and measure, the same way measure's main builds the hebrewNames default only when it isn't provided. Add one new test proving the CLI-entry wiring passes strictLabel, using a stub."
+
+So:
+- **RunDeps, in both scripts.** Add an optional field, e.g. `strictLabel?: (englishName: string) => Promise<string | null>`. Its `runDefaults` value is `undefined`. `main(args, overrides)` behaves exactly as today unless a caller passes it.
+- **CLI entry.** Only the `import.meta.main` path, i.e. what `npm run rematch:cached` / `npm run measure:links` executes, passes `strictLabel: wikidataHebrewAuthorStrict` into `main`'s overrides. Put it in a small exported helper, e.g. `cliOverrides()`, so it can be tested.
+- **measure-links.ts.** `defaultHebrewNames` passes `deps.strictLabel` through to the shared module.
+- **rematch-cached.ts.** Its `resolveHebrewNames` call passes `deps.strictLabel`. A failure is noted as provider `wikidata` through the existing `memoized` note.
+- **New test:** `tests/functions/strict-label-cli.test.ts`. It shows that the CLI-entry wiring (the exported helper) supplies a `strictLabel` for each script and that `runDefaults` doesn't. Use a stub, never the real provider. One more stub test: when `main` gets a stub `strictLabel`, the stub is called and its answer comes after the DB names.
+- **Test safety.** No existing test may reach a provider. The 6 tests that failed in attempts 1–3 must pass unedited:
+  - author books ×2;
+  - rematch-cached batch ×3;
+  - measure "main builds read-only shared-module names".
 
 ## Tests (new files only, invented fixtures)
 
