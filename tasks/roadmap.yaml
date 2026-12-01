@@ -2082,3 +2082,15 @@ sprints:
         file: tasks/sprint-63-adaptation-tail/01-adaptation-tail.md
         stage: 1
         depends_on: []
+  S64-rematch-parity:
+    name: rematch-cached reuses measure's page bridge and NLI names (shared page-provider module), parity on the new missed
+    tasks:
+      S64-T1:
+        file: tasks/sprint-64-rematch-parity/01-shared-page-provider.md
+        stage: 1
+        depends_on: []
+      S64-T2:
+        file: tasks/sprint-64-rematch-parity/02-rematch-page-nli.md
+        stage: 2
+        depends_on:
+        - S64-T1
