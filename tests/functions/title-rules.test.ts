@@ -121,12 +121,11 @@ Deno.test("extension strips whole format tails repeatedly before the plural exem
     const tail of [
       "A Novel",
       "Novel",
-      "Graphic Novel",
       "Illustrated",
       "Edition",
       "Unabridged",
       "Complete",
-      "Graphic Novel Illustrated Edition Complete",
+      "Illustrated Edition Complete",
       "and Other Tales Illustrated Edition",
     ]
   ) {
@@ -134,6 +133,10 @@ Deno.test("extension strips whole format tails repeatedly before the plural exem
   }
   for (
     const tail of [
+      // Operator decision (2026-12-01): a graphic-novel adaptation is a
+      // different work, not a format of the same one.
+      "Graphic Novel",
+      "Graphic Novel Illustrated Edition Complete",
       "Returns A Novel",
       "Novelty",
       "Editions",

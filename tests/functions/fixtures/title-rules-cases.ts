@@ -52,6 +52,7 @@ export const TITLE_CASES: TitleCase[] = [
   { name: "empty remainder, plain subtitle", work: "Hollow Crown", candidate: "Hollow Crown: The Iron Gate", match: true, verdict: "agree", rule: "subtitle_only" },
   { name: "empty remainder, numeral tail", work: "Hollow Crown", candidate: "Hollow Crown: Part 2", match: true, verdict: "agree", rule: "subtitle_only" },
   { name: "empty remainder, companion tail", work: "Hollow Crown", candidate: "Hollow Crown: The History of Iron Gate", match: false, verdict: "differ", rule: "companion" },
+  { name: "adaptation marker after a separator on one side", work: "<Invented>: The Graphic Novel", candidate: "<Invented>", match: false, verdict: "differ", rule: "adaptation" },
   { name: "empty remainder, no separator", work: "Hollow Crown", candidate: "Hollow Crown Chronicles", match: false, verdict: "differ", rule: "extension" },
   // Subtitle and article
   { name: "subtitle only", work: "Orrin, Prince of Ash", candidate: "Orrin", match: true, verdict: "agree", rule: "subtitle_only" },

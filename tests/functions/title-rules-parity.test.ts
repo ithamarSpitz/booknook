@@ -73,6 +73,7 @@ Deno.test("title fixture table covers every TitleRule", () => {
   const allRules: Record<TitleRule, true> = {
     exact: true,
     subtitle_only: true,
+    adaptation: true,
     numeral: true,
     omnibus: true,
     companion: true,
