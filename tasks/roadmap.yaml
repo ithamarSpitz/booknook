@@ -2022,3 +2022,15 @@ sprints:
         stage: 2
         depends_on:
         - S58b-T1
+  S59-page-bridge:
+    name: honest Simania page UA and page cache check; Simania page original as measure's third bridge
+    tasks:
+      S59-T1:
+        file: tasks/sprint-59-page-bridge/01-honest-ua.md
+        stage: 1
+        depends_on: []
+      S59-T2:
+        file: tasks/sprint-59-page-bridge/02-page-bridge.md
+        stage: 2
+        depends_on:
+        - S59-T1
