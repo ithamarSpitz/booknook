@@ -2063,3 +2063,10 @@ sprints:
         stage: 2
         depends_on:
         - S61-T1
+  S62-link-audit:
+    name: Read-only link audit (author heading vs all original authors, non-Hebrew edition, adaptation marker flag, title rules) to a suspect list
+    tasks:
+      S62-T1:
+        file: tasks/sprint-62-link-audit/01-link-audit.md
+        stage: 1
+        depends_on: []
