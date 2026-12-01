@@ -1948,3 +1948,8 @@ sprints:
         depends_on:
         - S55-T2
         - S55-T3
+      S55-T6:
+        file: tasks/sprint-55-title-precision/06-no-real-books.md
+        stage: 5
+        depends_on:
+        - S55-T4
