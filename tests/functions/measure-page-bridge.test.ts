@@ -131,7 +131,17 @@ Deno.test("a blocked page stops the run with the block code", async () => {
 
 Deno.test("the page cap stops the run with the cap code", async () => {
   let calls = 0;
-  const h = harness([mk(1), mk(2), mk(3)], fake());
+  const digits = (text: string) => Number(text.replace(/\D/g, ""));
+  const works = [mk(1), mk(2), mk(3)].map((w, i) => ({
+    ...w,
+    original_authors: [`Imaginary Writer ${i + 1}`],
+  }));
+  const providers = fake({
+    hebrewAuthor: (name) => Promise.resolve(`${HE_AUTHOR} ${digits(name)}`),
+    searchBooks: (query) =>
+      Promise.resolve([book(digits(query) || 1)]),
+  });
+  const h = harness(works, providers);
   h.deps.pageOriginal = () => {
     calls++;
     return Promise.resolve(null);
