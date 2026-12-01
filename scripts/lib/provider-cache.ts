@@ -135,13 +135,33 @@ function isSimaniaOk(text: string): boolean {
   return true;
 }
 
+function isSimaniaBookPageOk(status: number, text: string): boolean {
+  if (status === 404) return true;
+  if (status !== 200) return false;
+  const titles = [
+    ...text.matchAll(/<title(?:\s[^>]*)?>([\s\S]*?)<\/title\s*>/gi),
+  ]
+    .map((match) => match[1]);
+  return titles.some((title) => title.includes("סימניה")) &&
+    !titles.some((title) =>
+      /just a moment|attention required|access denied/i.test(title)
+    );
+}
+
 /** Per-provider body check: true only when the answer may be stored.
  * Anything else (HTML gateway or captcha pages, malformed bodies, error
  * shapes) is rejected. */
-function passesBodyCheck(group: string, status: number, text: string): boolean {
+function passesBodyCheck(
+  group: string,
+  status: number,
+  text: string,
+  simaniaBookPage = false,
+): boolean {
   switch (group) {
     case "simania":
-      return isSimaniaOk(text);
+      return simaniaBookPage
+        ? isSimaniaBookPageOk(status, text)
+        : isSimaniaOk(text);
     case "nli":
       return /<(?:[\w.-]+:)?searchRetrieveResponse[\s>]/.test(text) &&
         !/<(?:[\w.-]+:)?diagnostics[\s>/]/.test(text);
@@ -213,8 +233,8 @@ function isSimaniaEmpty(text: string): boolean {
 
 function isWikidataEmpty(object: Record<string, unknown>): boolean {
   if (Array.isArray(object.search)) return object.search.length === 0;
-  const bindings =
-    (object.results as { bindings?: unknown } | undefined)?.bindings;
+  const bindings = (object.results as { bindings?: unknown } | undefined)
+    ?.bindings;
   if (Array.isArray(bindings)) return bindings.length === 0;
   const entities = object.entities;
   if (entities && typeof entities === "object") {
@@ -299,6 +319,8 @@ export function cachedFetch(
     if (!HOSTS.has(url.hostname)) return fetchImpl(input, init);
     const body = await request.clone().text();
     const group = groupOf(url.hostname);
+    const simaniaBookPage = group === "simania" && request.method === "GET" &&
+      /^\/book\/\d+$/.test(url.pathname);
     if (group === "hardcover" && isBudgetQuery(body)) {
       return fetchImpl(input, init);
     }
@@ -327,11 +349,12 @@ export function cachedFetch(
     bump(group, "misses");
     const response = await fetchImpl(input, init);
     const storable = (response.status >= 200 && response.status < 300) ||
-      (response.status === 404 && url.hostname === "en.wiktionary.org");
+      (response.status === 404 &&
+        (url.hostname === "en.wiktionary.org" || simaniaBookPage));
     if (storable) {
       try {
         const text = await response.clone().text();
-        if (!passesBodyCheck(group, response.status, text)) {
+        if (!passesBodyCheck(group, response.status, text, simaniaBookPage)) {
           bump(group, "rejected");
           return response;
         }

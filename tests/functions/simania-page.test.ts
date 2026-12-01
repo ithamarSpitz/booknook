@@ -5,6 +5,7 @@ import {
   pageOriginalTitle,
   simaniaPageUrl,
 } from "../../scripts/lib/simania-page.ts";
+import { SIMANIA_USER_AGENT } from "../../supabase/functions/_shared/simania.ts";
 
 function fixture(name: string): Promise<string> {
   return Deno.readTextFile(new URL(`./fixtures/simania-page/${name}`, import.meta.url));
@@ -124,10 +125,10 @@ Deno.test("pageOriginal applies companion and series cuts in order", () => {
 });
 
 Deno.test("simaniaPageUrl builds the book page URL", () => {
-  assertEquals(simaniaPageUrl(905132), "https://simania.co.il/bookdetails.php?item_id=905132");
+  assertEquals(simaniaPageUrl(905132), "https://simania.co.il/book/905132");
 });
 
-Deno.test("fetchSimaniaPage requests the page with a browser User-Agent", async () => {
+Deno.test("fetchSimaniaPage requests the page with the BookNook User-Agent", async () => {
   const calls: { url: string; init?: RequestInit }[] = [];
   const fakeFetch: typeof fetch = (input, init) => {
     calls.push({ url: String(input), init });
@@ -136,10 +137,10 @@ Deno.test("fetchSimaniaPage requests the page with a browser User-Agent", async 
   const html = await fetchSimaniaPage(905132, fakeFetch);
   assertEquals(html, "<html>page</html>");
   assertEquals(calls.length, 1);
-  assertEquals(calls[0].url, "https://simania.co.il/bookdetails.php?item_id=905132");
+  assertEquals(calls[0].url, "https://simania.co.il/book/905132");
   assertEquals(calls[0].init?.method ?? "GET", "GET");
   const userAgent = new Headers(calls[0].init?.headers).get("User-Agent") ?? "";
-  assertEquals(userAgent.startsWith("Mozilla/5.0"), true);
+  assertEquals(userAgent, SIMANIA_USER_AGENT);
   assertEquals(calls[0].init?.signal instanceof AbortSignal, true);
 });
 
