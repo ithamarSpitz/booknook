@@ -10,6 +10,7 @@ depends_on:
 allowed_paths:
   - scripts/rematch-cached.ts
   - tests/functions/rematch-duplicate-target.test.ts
+  - tests/functions/rematch-recheck.test.ts
   - docs/contract.md
 context:
   - contract
@@ -47,7 +48,12 @@ No specific book may appear in code, tests or config: no real titles (English or
      - **Preferred: two phases.** Phase 1 resolves all works and collects the proposals, with no DB write. Phase 2 drops every proposal of every duplicate_target pair (all members) and applies the rest. The dropped ones are reported as above.
      - **If two phases don't fit the current streaming apply** (resume, incremental, concurrency): direct `--apply` refuses, i.e. exits non-zero before or without any write, whenever any duplicate_target exists in the run. It prints one line pointing to the route "dry run → `--apply --from <file>`". If even that detection would come after a write, then direct `--apply` must collect first anyway.
      - Report which variant you implemented, and why.
-3. **Contract.** Add a **Duplicate targets (S55c)** paragraph: the reason name, the summary field, the dry-run output rule from point 2, the direct `--apply` behaviour, and "no tie-breaking: no proposal of a duplicated target is ever auto-linked, on any route".
+3. **Deterministic order.** The end-of-run `duplicate_target` lines and the `duplicate_targets` summary list are sorted by `simania_id`, then `hardcover_id`. `--concurrency 1` and `--concurrency N` output must stay byte-identical, with or without duplicates.
+4. **Planner change to an existing test (operator decision, 2026-12-01).** `tests/functions/rematch-recheck.test.ts` gives every fake work the same fake Simania id (`matchHebrewBook` → 101, `searchBooks` → [101]). That is a fixture shortcut, and under this guard it turns the recheck tests' works into a duplicate group.
+   - The ONLY permitted change in that file: the fakes give each work its own Simania id, keyed by work id (e.g. 100 + work id). A literal 101 in an assertion may follow the per-work id.
+   - Every other assertion stays exactly as it is, including the line counts and the `proposals`/`skipped` summaries.
+   - List each touched line in the report.
+5. **Contract.** Add a **Duplicate targets (S55c)** paragraph: the reason name, the summary field, the dry-run output rule from point 2, the direct `--apply` behaviour, and "no tie-breaking: no proposal of a duplicated target is ever auto-linked, on any route".
 
 ## Tests (`tests/functions/rematch-duplicate-target.test.ts`, fakes only, no network, no DB)
 
@@ -59,9 +65,10 @@ No specific book may appear in code, tests or config: no real titles (English or
   - the summary lists the pair.
 - Direct `--apply` with such a pair (fake DB): neither proposal is written. Under the two-phase variant, the other proposals of the run are written. Under the refuse variant, nothing is written, the exit code is non-zero and the pointer line is printed.
 - A dry run with distinct targets: no `duplicate_targets` field, and the output is unchanged from today.
+- With a duplicate pair present: `--concurrency 1` and `--concurrency 3` output is byte-identical, including the end-of-run `duplicate_target` lines and the summary. This proves the sorting rule, rather than assuming it.
 
 # Acceptance criteria
 
-1. The tests above pass. Existing rematch-cached tests pass unchanged.
+1. The tests above pass. Existing rematch-cached tests pass unchanged, except the permitted fake-id change in `rematch-recheck.test.ts`.
 2. No DB write happens for a `duplicate_target` proposal on any path.
 3. The HARD RULE check exits 0, and all verification commands pass.
