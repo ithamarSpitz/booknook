@@ -1,6 +1,7 @@
 import { fetchRetry, HttpError, normalize } from "./utils.ts";
 
 const SIMANIA = "https://simania.co.il/api/mcp";
+export const SIMANIA_USER_AGENT = "BookNook/0.1 (personal Hebrew reading list)";
 let requestId = 0;
 
 export type SimaniaBook = {
@@ -40,7 +41,7 @@ async function callTool(
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
-      "User-Agent": "BookNook/0.1 (personal Hebrew reading list)",
+      "User-Agent": SIMANIA_USER_AGENT,
     },
     body: JSON.stringify({
       jsonrpc: "2.0",

@@ -1,10 +1,10 @@
 // Reads the original (Latin) title of a translated book from its Simania book page.
 // Parsing is pure; only fetchSimaniaPage touches the network.
 
-const SIMANIA_PAGE_BASE = "https://simania.co.il/bookdetails.php?item_id=";
+import { SIMANIA_USER_AGENT } from "../../supabase/functions/_shared/simania.ts";
+
+const SIMANIA_PAGE_BASE = "https://simania.co.il/book/";
 const FETCH_TIMEOUT_MS = 20_000;
-const BROWSER_USER_AGENT =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 
 // Longest stretch of the escaped payload decoded after a marker.
 const DECODE_WINDOW = 4000;
@@ -26,7 +26,8 @@ const SOURCES: Source[] = [
   },
   {
     escapedMarker: String.raw`\"direction\":\"ltr\"},\"children\":\"`,
-    pattern: /"direction"\s*:\s*"ltr"\s*\}\s*,\s*"children"\s*:\s*"((?:[^"\\]|\\.)*)"/,
+    pattern:
+      /"direction"\s*:\s*"ltr"\s*\}\s*,\s*"children"\s*:\s*"((?:[^"\\]|\\.)*)"/,
   },
 ];
 
@@ -62,7 +63,7 @@ export async function fetchSimaniaPage(
   try {
     const response = await fetchImpl(url, {
       method: "GET",
-      headers: { "User-Agent": BROWSER_USER_AGENT },
+      headers: { "User-Agent": SIMANIA_USER_AGENT },
       signal: controller.signal,
     });
     if (!response.ok) {
