@@ -26,7 +26,7 @@ cursor:
     escalation: claude-opus-5-thinking-high
 
 agy:
-  enabled: true  # 2026-11-24 user: re-enabled (Gemini at 0%)
+  enabled: false  # 2026-12-01 operator: model ids stale (CLI now offers Gemini 4 Hydrogen); Gemini quota at 100% until Sun Dec 6 anyway
   # agy 1.4.12 rejects --effort for its Claude models (checked 2026-11-05), so reviews and
   # escalation use Gemini, and the Opus attempt sets no effort.
   implementation_sequence:
