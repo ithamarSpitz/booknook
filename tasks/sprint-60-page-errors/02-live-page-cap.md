@@ -12,6 +12,7 @@ allowed_paths:
   - scripts/measure-links.ts
   - tests/functions/provider-cache-fresh.test.ts
   - tests/functions/measure-page-live.test.ts
+  - tests/functions/measure-page-bridge.test.ts
   - docs/contract.md
 context:
   - contract
@@ -43,6 +44,11 @@ No specific book may appear in code, tests or config:
 Fixtures are invented. `python3 /home/ubuntu/operator/s55-check-diff.py` must exit 0.
 
 **Standing rule:** If the spec conflicts with an existing test, STOP and report. Don't change rules to make a test pass.
+
+**One permitted existing-test change** (operator decision, 2026-12-01, after attempt 1 failed on it), quoted: "add measure-page-bridge.test.ts to T2's allowed_paths, with ONE permitted change: give the cap test's works distinct fake simania_ids so it still proves the cap on live fetches. Every assertion stays."
+- The only test you may touch in `measure-page-bridge.test.ts` is `"the page cap stops the run with the cap code"`. Its works today all reach the same Simania id, so with the per-run memo the cap is never reached.
+- Change only its fixture setup so the pages it reaches have distinct invented simania ids (e.g. a stubbed `searchBooks` that returns a different invented book id per work). Every assertion in it stays exactly as it is: exit `EXIT_PAGE_CAP`, `calls === 2`, no summary log, the `page_cap_reached` error line.
+- No other line of that file changes. Report the change in the final report.
 
 ## Change 1: a read-only freshness check (provider-cache.ts)
 
