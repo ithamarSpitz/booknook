@@ -217,6 +217,7 @@ export function titleNumbers(title: string): number[] {
 }
 
 const SPLIT = /[:,(]| - | – /;
+const SENTENCE_SPLIT = /[?!]\s+(?=\p{L})/u;
 
 function splitMain(title: string): { main: string; tail: string } {
   const text = String(title ?? "");
@@ -224,6 +225,19 @@ function splitMain(title: string): { main: string; tail: string } {
   return at < 0
     ? { main: text, tail: "" }
     : { main: text.slice(0, at), tail: text.slice(at) };
+}
+
+function splitSameOrSubtitle(title: string): { main: string; tail: string } {
+  const text = String(title ?? "");
+  const splitAt = text.search(SPLIT);
+  const sentence = SENTENCE_SPLIT.exec(text);
+  if (!sentence || (splitAt >= 0 && splitAt < sentence.index)) {
+    return splitMain(text);
+  }
+  return {
+    main: text.slice(0, sentence.index + 1),
+    tail: text.slice(sentence.index + sentence[0].length),
+  };
 }
 
 function numeralConflict(a: string, b: string): boolean {
@@ -482,7 +496,7 @@ export function sameOrSubtitle(
   for (
     const [long, short] of [[workTitle, candidate], [candidate, workTitle]]
   ) {
-    const { main, tail } = splitMain(long);
+    const { main, tail } = splitSameOrSubtitle(long);
     if (
       tail && norm(main) && norm(main) === norm(short) &&
       tailIsPlain(tail, short)
