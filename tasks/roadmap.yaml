@@ -1974,3 +1974,15 @@ sprints:
         file: tasks/sprint-55b-rule-fixes/01-rule-fixes.md
         stage: 1
         depends_on: []
+  S55c-rule-fixes:
+    name: separator-aware omnibus, extension and shared_suffix rules, duplicate-target guard
+    tasks:
+      S55c-T1:
+        file: tasks/sprint-55c-rule-fixes/01-title-rules.md
+        stage: 1
+        depends_on: []
+      S55c-T2:
+        file: tasks/sprint-55c-rule-fixes/02-duplicate-target.md
+        stage: 2
+        depends_on:
+        - S55c-T1
