@@ -527,19 +527,31 @@ Deno.test("two concurrent identical requests produce two fetches", async () => {
 Deno.test("failed and non-storable first responses leave no caller pending", async () => {
   const time = new FakeTime();
   try {
-    const cases: (() => Response)[] = [
-      () => ({ status: 0 }) as Response,
-      () => new Response('{"error":"boom"}', { status: 200 }),
-      () => new Response("x", { status: 500 }),
+    const cases: [string, () => Response][] = [
+      ["status 0", () => ({ status: 0 }) as Response],
+      [
+        "200 error body",
+        () => new Response('{"error":"boom"}', { status: 200 }),
+      ],
+      ["500", () => new Response("x", { status: 500 })],
     ];
-    for (const respond of cases) {
+    for (const [name, respond] of cases) {
       const s = await setup(respond);
       let settled = 0;
-      const all = [s.f(WD), s.f(WD)].map((p) =>
-        p.then(() => settled++, () => settled++)
+      const states = ["pending", "pending"];
+      const all = [s.f(WD), s.f(WD)].map((p, index) =>
+        p.then(() => {
+          states[index] = "fulfilled";
+          settled++;
+        }, () => {
+          states[index] = "rejected";
+          settled++;
+        })
       );
-      await time.tickAsync(1000);
-      assertEquals(settled, 2);
+      for (let ticks = 0; settled < 2 && ticks < 1000; ticks++) {
+        await time.tickAsync(1);
+      }
+      assertEquals(settled, 2, `${name}: ${JSON.stringify(states)}`);
       await Promise.all(all);
       assertEquals(s.stats.stored, 0);
     }
