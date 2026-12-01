@@ -40,22 +40,24 @@ No specific book may appear in code, tests or config: no real titles (English or
    - Before the per-proposal loop, and before any DB write, count the distinct `book_id`s per `simania_id` in the file.
    - Every proposal whose `simania_id` appears with ≥2 distinct `book_id`s is skipped with reason `duplicate_target`, using the existing `skip(...)` output.
    - The existing `linked_elsewhere` check (the edition is already linked to a work in the DB) stays as it is. It already covers "already linked to a different work".
-2. **Dry and direct runs (no `--from`).**
-   - Keep a run-level map from `simania_id` to the first `hardcover_id` that proposed it.
-   - When a different work proposes the same `simania_id`, that later proposal is not proposed or applied. It is emitted as a skipped line with `skipped: "duplicate_target"` and `duplicate_of: <first hardcover_id>`, and counted in the summary's `skipped`.
-   - The run summary also gets `duplicate_targets: [{ simania_id, hardcover_ids: [...] }]`, empty when there are none.
-   - The earlier proposal's output line is unchanged. A file applied with `--from` is protected by point 1 only if it contains both proposals, so in dry runs, keep emitting the later proposal's normal proposal line as well, followed by the skipped line. Then `--from` sees both and skips both. State this in the contract.
-   - In direct `--apply` the earlier proposal may already be applied. Report that pair in `duplicate_targets` and never apply the later one. Do not undo the earlier one.
-3. **Contract.** Add a **Duplicate targets (S55c)** paragraph: the reason name, the summary field, the dry-run output rule from point 2, and "no tie-breaking: a duplicated target is never auto-linked through `--from`".
+2. **Dry and direct runs (no `--from`).** Operator rule (2026-12-01), verbatim: "on every route, apply NEITHER proposal of a duplicate_target pair." The first proposal never wins by order; that would be tie-breaking.
+   - Keep a run-level map from `simania_id` to the set of `hardcover_id`s that proposed it.
+   - **Dry run.** Emit every proposal line as today, so a later `--from` sees both proposals of a pair and skips both. After all works, emit one skipped line per member of every pair, with `skipped: "duplicate_target"` and `duplicate_of: [<the other hardcover_ids>]`, and count them in the summary's `skipped`. The summary gets `duplicate_targets: [{ simania_id, hardcover_ids: [...] }]`, empty when there are none.
+   - **Direct `--apply`.** It must know every duplicate before writing anything:
+     - **Preferred: two phases.** Phase 1 resolves all works and collects the proposals, with no DB write. Phase 2 drops every proposal of every duplicate_target pair (all members) and applies the rest. The dropped ones are reported as above.
+     - **If two phases don't fit the current streaming apply** (resume, incremental, concurrency): direct `--apply` refuses, i.e. exits non-zero before or without any write, whenever any duplicate_target exists in the run. It prints one line pointing to the route "dry run → `--apply --from <file>`". If even that detection would come after a write, then direct `--apply` must collect first anyway.
+     - Report which variant you implemented, and why.
+3. **Contract.** Add a **Duplicate targets (S55c)** paragraph: the reason name, the summary field, the dry-run output rule from point 2, the direct `--apply` behaviour, and "no tie-breaking: no proposal of a duplicated target is ever auto-linked, on any route".
 
 ## Tests (`tests/functions/rematch-duplicate-target.test.ts`, fakes only, no network, no DB)
 
 - `--from` with two proposals for the same invented `simania_id` and different `book_id`s: both are skipped as `duplicate_target`, and nothing is written.
 - `--from` with one proposal whose edition is already linked: still `linked_elsewhere` (unchanged).
 - A dry run where two fake works resolve to the same invented `simania_id`:
-  - the second gets a skipped line with `duplicate_of`;
-  - the summary lists the pair;
-  - both proposal lines are present in the output.
+  - both proposal lines are present in the output;
+  - BOTH get a skipped `duplicate_target` line with `duplicate_of`;
+  - the summary lists the pair.
+- Direct `--apply` with such a pair (fake DB): neither proposal is written. Under the two-phase variant, the other proposals of the run are written. Under the refuse variant, nothing is written, the exit code is non-zero and the pointer line is printed.
 - A dry run with distinct targets: `duplicate_targets` is empty, and the output is unchanged from today.
 
 # Acceptance criteria
