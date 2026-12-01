@@ -1986,3 +1986,15 @@ sprints:
         stage: 2
         depends_on:
         - S55c-T1
+  S57p-measure-parity:
+    name: shared Hebrew author names for rematch and measure, measure title acceptance via titleMatches
+    tasks:
+      S57p-T1:
+        file: tasks/sprint-57p-measure-parity/01-hebrew-names.md
+        stage: 1
+        depends_on: []
+      S57p-T2:
+        file: tasks/sprint-57p-measure-parity/02-measure-parity.md
+        stage: 2
+        depends_on:
+        - S57p-T1
