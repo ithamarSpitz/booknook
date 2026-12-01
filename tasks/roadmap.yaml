@@ -2070,6 +2070,11 @@ sprints:
         file: tasks/sprint-62-link-audit/01-link-audit.md
         stage: 1
         depends_on: []
+      S62-T2:
+        file: tasks/sprint-62-link-audit/02-audit-precision.md
+        stage: 2
+        depends_on:
+        - S62-T1
   S63-adaptation-tail:
     name: Graphic novel / manga / comic out of the R1 format-tail exemption (an adaptation is a different work)
     tasks:
