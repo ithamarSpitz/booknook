@@ -38,10 +38,8 @@ import { newRunId, openRunOut, readResume } from "./lib/run-out.ts";
 import { historyRecorder } from "./lib/run-history.ts";
 import { matcherVersion } from "./lib/matcher-version.ts";
 import { runsDir } from "./lib/run-dirs.ts";
-import {
-  type TitleContext,
-  titleVerdict,
-} from "./lib/title-rules.ts";
+import { fetchSimaniaPage, pageOriginal } from "./lib/simania-page.ts";
+import { type TitleContext, titleVerdict } from "./lib/title-rules.ts";
 
 export interface InUseWork {
   id: string;
@@ -52,7 +50,66 @@ export interface InUseWork {
   sources?: string[] | null;
 }
 
+/** Simania answered with a block or challenge page: the run must stop. */
+export class PageBlockedError extends Error {
+  constructor(readonly simaniaId: number, readonly reason: string) {
+    super(`simania_page_blocked: ${reason}`);
+  }
+}
+
+/** The page-fetch hard cap was exceeded: the run must stop. */
+export class PageCapError extends Error {
+  constructor(readonly cap: number) {
+    super(`page cap ${cap} exceeded`);
+  }
+}
+
+export const EXIT_PAGE_BLOCKED = 3;
+export const EXIT_PAGE_CAP = 4;
+const DEFAULT_PAGE_CAP = 3000;
+const PAGE_SPACING_MS = 1000;
+const CHALLENGE_TITLE =
+  /just a moment|attention required|captcha|challenge|access denied|are you human|verify you are|cloudflare|blocked/i;
+
+/**
+ * A 200 page is a block when none of its `<title>` elements (SVG icons add
+ * several) contains the site name, or any of them is a challenge title.
+ */
+export function blockReason(html: string): string | null {
+  const titles = [...html.matchAll(/<title\b[^>]*>([\s\S]*?)<\/title>/gi)]
+    .map((match) => match[1].trim());
+  const challenge = titles.find((title) => CHALLENGE_TITLE.test(title));
+  if (challenge !== undefined) return `challenge title: ${challenge}`;
+  if (!titles.some((title) => title.includes("סימניה"))) {
+    return "no site title";
+  }
+  return null;
+}
+
+/** Page original of a Simania book: null for 404, throws PageBlockedError on a block. */
+export async function fetchPageOriginal(
+  id: number,
+): Promise<{ title: string } | null> {
+  let html: string;
+  try {
+    html = await fetchSimaniaPage(id);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (/returned HTTP 404$/.test(message)) return null;
+    if (/returned HTTP \d+$/.test(message)) {
+      throw new PageBlockedError(id, message);
+    }
+    throw error;
+  }
+  const reason = blockReason(html);
+  if (reason !== null) throw new PageBlockedError(id, reason);
+  const original = pageOriginal(html);
+  return original ? { title: original.title } : null;
+}
+
 export interface MeasureProviders {
+  /** Third bridge: the original title shown on the Simania book page. */
+  pageOriginal?: (simaniaId: number) => Promise<{ title: string } | null>;
   hebrewAuthor?: (englishName: string) => Promise<string | null>;
   /** All Hebrew names of an English author; takes precedence over `hebrewAuthor`. */
   hebrewNames?: (englishName: string) => Promise<string[]>;
@@ -447,7 +504,11 @@ export async function decideMissedTranslation(
         providers.nliOriginal(title, name),
         providers.wikidataOriginal(title),
       ]);
-      for (const original of [nli?.title, wikidata?.title]) {
+      let page: string | undefined;
+      if (!nli?.title && !wikidata?.title && providers.pageOriginal) {
+        page = (await providers.pageOriginal(bookId))?.title;
+      }
+      for (const original of [nli?.title, wikidata?.title, page]) {
         if (!original) continue;
         if (titleMatches(work.original_title, original, ctx)) {
           return {
@@ -461,7 +522,7 @@ export async function decideMissedTranslation(
           };
         }
       }
-      if (!nli?.title && !wikidata?.title) unbridged = true;
+      if (!nli?.title && !wikidata?.title && !page) unbridged = true;
     }
     const evidence: EvidenceClass = truncated
       ? "catalog_truncated"
@@ -471,7 +532,10 @@ export async function decideMissedTranslation(
       ? "no_author_books"
       : "catalog_checked";
     return { missed: false, failed: false, class: evidence };
-  } catch {
+  } catch (error) {
+    if (error instanceof PageBlockedError || error instanceof PageCapError) {
+      throw error;
+    }
     return { missed: false, failed: true, class: "failed" };
   }
 }
@@ -689,13 +753,17 @@ export interface RunDeps {
   authorStore: (sql: Sql) => AuthorStore;
   wikidataHebrewAuthors: (names: string[]) => Promise<Map<string, string[]>>;
   strictLabel?: (englishName: string) => Promise<string | null>;
+  /** Raw page bridge (CLI only); main adds spacing, the cap and the count. */
+  pageOriginal?: (simaniaId: number) => Promise<{ title: string } | null>;
+  /** Minimum gap between page fetch starts. */
+  pageSpacingMs: number;
   hebrewAuthorBySound: (englishName: string) => Promise<string | null>;
   now: () => Date;
   log: (message: string) => void;
   error: (message: string) => void;
 }
 
-const runDefaults: RunDeps = {
+export const runDefaults: RunDeps = {
   openProdDb,
   loadInUseWorks,
   loadAllWorks,
@@ -713,6 +781,8 @@ const runDefaults: RunDeps = {
   authorStore: (sql) => sqlAuthorStore(sql),
   wikidataHebrewAuthors,
   strictLabel: undefined,
+  pageOriginal: undefined,
+  pageSpacingMs: PAGE_SPACING_MS,
   hebrewAuthorBySound: (englishName) =>
     hebrewAuthorBySound(englishName, searchBooks),
   now: () => new Date(),
@@ -728,6 +798,7 @@ interface MeasureArgs {
   cacheDir: string | undefined;
   out: string | undefined;
   resume: string | undefined;
+  pageCap: number;
 }
 
 function parseArgs(args: string[]): MeasureArgs | null {
@@ -738,6 +809,7 @@ function parseArgs(args: string[]): MeasureArgs | null {
   let cacheDir: string | undefined;
   let out: string | undefined;
   let resume: string | undefined;
+  let pageCap: number | undefined;
   for (let index = 0; index < args.length; index++) {
     if (args[index] === "--hebrew" && !hebrew) {
       hebrew = true;
@@ -757,6 +829,15 @@ function parseArgs(args: string[]): MeasureArgs | null {
       (args[index + 1] ?? "") !== ""
     ) {
       cacheDir = args[++index];
+      continue;
+    }
+    if (
+      args[index] === "--page-cap" && pageCap === undefined &&
+      /^[1-9]\d*$/.test(args[index + 1] ?? "")
+    ) {
+      const value = Number(args[++index]);
+      if (!Number.isSafeInteger(value)) return null;
+      pageCap = value;
       continue;
     }
     if (args[index] === "--no-cache") continue;
@@ -799,7 +880,16 @@ function parseArgs(args: string[]): MeasureArgs | null {
   if ((out !== undefined || resume !== undefined) && (hebrew || wrong)) {
     return null;
   }
-  return { wrong, hebrew, all, sample, cacheDir, out, resume };
+  return {
+    wrong,
+    hebrew,
+    all,
+    sample,
+    cacheDir,
+    out,
+    resume,
+    pageCap: pageCap ?? DEFAULT_PAGE_CAP,
+  };
 }
 
 /**
@@ -874,7 +964,7 @@ export async function main(
   const deps = { ...runDefaults, ...suppliedOverrides };
   if (requested === null) {
     deps.error(
-      "Usage: measure-links.ts [--all [--sample <positive integer>]] [--hebrew] [--wrong <positive integer>] [--cache-dir <dir>] [--no-cache] [--runs-dir <dir>] [--out <file> | --resume <file>]",
+      "Usage: measure-links.ts [--all [--sample <positive integer>]] [--hebrew] [--wrong <positive integer>] [--cache-dir <dir>] [--no-cache] [--page-cap <positive integer>] [--runs-dir <dir>] [--out <file> | --resume <file>]",
     );
     return 2;
   }
@@ -929,15 +1019,31 @@ export async function main(
       : sampleLinkedWorks(unlinked, requested.sample);
     const measureProviders: UnlinkedEvidenceProviders = {
       ...deps.providers,
-      ...(deps.providers.hebrewNames || deps.providers.hebrewAuthor
-        ? {}
-        : { hebrewNames: await defaultHebrewNames(sql, checkedUnlinked, deps) }),
+      ...(deps.providers.hebrewNames || deps.providers.hebrewAuthor ? {} : {
+        hebrewNames: await defaultHebrewNames(sql, checkedUnlinked, deps),
+      }),
       siblingTitles: deps.providers.siblingTitles ??
         ((author, title) => deps.loadSiblingTitles(sql!, author, title)),
     };
+    let pageFetches = 0;
+    let lastPageStart = 0;
+    const rawPage = deps.pageOriginal;
+    const pageProvider = rawPage
+      ? async (id: number) => {
+        if (pageFetches >= requested.pageCap) {
+          throw new PageCapError(requested.pageCap);
+        }
+        pageFetches++;
+        const wait = lastPageStart + deps.pageSpacingMs - Date.now();
+        if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+        lastPageStart = Date.now();
+        return rawPage(id);
+      }
+      : undefined;
     const providers: UnlinkedEvidenceProviders = {
       editionWork: (id) => deps.loadEditionWork(sql!, id),
       ...measureProviders,
+      ...(pageProvider ? { pageOriginal: pageProvider } : {}),
     };
     const results: (UnlinkedWorkDecision | undefined)[] = [];
     const workLine = (index: number, decision: UnlinkedWorkDecision) => [
@@ -1164,6 +1270,7 @@ export async function main(
       };
     const summary = {
       ...measurement,
+      ...(pageProvider ? { page_fetches: pageFetches } : {}),
       ...(requested.all ? {} : { in_use_by_source: inUseBySource(works) }),
       ...(wrongSample ? { wrong_sample: wrongSample } : {}),
       ...(hebrew ? { hebrew } : {}),
@@ -1175,6 +1282,24 @@ export async function main(
       providers: JSON.parse(session.line()).providers,
     });
     return 0;
+  } catch (error) {
+    // A block or the cap stops the run: no retry, no summary.
+    if (error instanceof PageBlockedError) {
+      deps.error(JSON.stringify({
+        error: "simania_page_blocked",
+        simania_id: error.simaniaId,
+        reason: error.reason,
+      }));
+      return EXIT_PAGE_BLOCKED;
+    }
+    if (error instanceof PageCapError) {
+      deps.error(JSON.stringify({
+        error: "page_cap_reached",
+        page_cap: error.cap,
+      }));
+      return EXIT_PAGE_CAP;
+    }
+    throw error;
   } finally {
     runOut?.close();
     await sql?.end();
@@ -1188,7 +1313,10 @@ export async function main(
 
 /** Overrides used only when invoked as a CLI entrypoint. */
 export function cliOverrides(): Partial<RunDeps> {
-  return { strictLabel: wikidataHebrewAuthorStrict };
+  return {
+    strictLabel: wikidataHebrewAuthorStrict,
+    pageOriginal: fetchPageOriginal,
+  };
 }
 
 if (import.meta.main) {
