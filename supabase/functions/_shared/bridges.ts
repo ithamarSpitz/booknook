@@ -295,15 +295,35 @@ function addDistinct(map: Map<string, string[]>, key: string, value: string): vo
 
 export async function wikidataHebrewAuthors(names: string[]): Promise<Map<string, string[]>> {
   const found = new Map<string, string[]>();
+  const workTypes = [...WORK_TYPES].map((id) => `wd:${id}`).join(" ");
   const chunks = await wikidataSparqlChunks(names, "en", (values) =>
-    `SELECT ?name ?he WHERE {
+    `SELECT ?name ?he ?writer WHERE {
   VALUES ?name { ${values} }
   ?item rdfs:label|skos:altLabel ?name .
   ?item wdt:P31 wd:Q5 .
   ?item rdfs:label ?he FILTER(lang(?he) = "he")
+  BIND(EXISTS { ?item wdt:P106 ?anyOcc } AS ?hasOcc)
+  BIND(
+    EXISTS { ?item wdt:P106/wdt:P279* wd:Q36180 } ||
+    EXISTS { ?item wdt:P106 wd:Q482980 } ||
+    EXISTS { ?item wdt:P106 wd:Q214917 }
+    AS ?writerOcc
+  )
+  BIND(
+    EXISTS {
+      ?item wdt:P800 ?work .
+      ?work wdt:P31 ?workType .
+      VALUES ?workType { ${workTypes} }
+    }
+    AS ?writtenWork
+  )
+  BIND(!?hasOcc || ?writerOcc || ?writtenWork AS ?writer)
 }`);
   for (const { input, rows } of chunks) {
-    for (const row of rows) if (row.he?.value) addDistinct(found, input, row.he.value);
+    for (const row of rows) {
+      if (row.writer?.value === "false") continue;
+      if (row.he?.value) addDistinct(found, input, row.he.value);
+    }
   }
   return found;
 }

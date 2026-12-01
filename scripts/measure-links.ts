@@ -4,6 +4,7 @@ import type { Sql } from "npm:postgres@3.4.5";
 import {
   nliOriginal,
   wikidataHebrewAuthors,
+  wikidataHebrewAuthorStrict,
   wikidataOriginal,
 } from "../supabase/functions/_shared/bridges.ts";
 import {
@@ -687,6 +688,7 @@ export interface RunDeps {
   hebrewProviders: HebrewMeasureProviders;
   authorStore: (sql: Sql) => AuthorStore;
   wikidataHebrewAuthors: (names: string[]) => Promise<Map<string, string[]>>;
+  strictLabel?: (englishName: string) => Promise<string | null>;
   hebrewAuthorBySound: (englishName: string) => Promise<string | null>;
   now: () => Date;
   log: (message: string) => void;
@@ -710,6 +712,7 @@ const runDefaults: RunDeps = {
   hebrewProviders: { bookDetails, nliOriginal, wikidataOriginal },
   authorStore: (sql) => sqlAuthorStore(sql),
   wikidataHebrewAuthors,
+  strictLabel: undefined,
   hebrewAuthorBySound: (englishName) =>
     hebrewAuthorBySound(englishName, searchBooks),
   now: () => new Date(),
@@ -808,7 +811,11 @@ async function defaultHebrewNames(
   works: readonly Pick<InUseWork, "original_authors">[],
   deps: Pick<
     RunDeps,
-    "authorStore" | "wikidataHebrewAuthors" | "hebrewAuthorBySound" | "now"
+    | "authorStore"
+    | "wikidataHebrewAuthors"
+    | "strictLabel"
+    | "hebrewAuthorBySound"
+    | "now"
   >,
 ): Promise<(englishName: string) => Promise<string[]>> {
   const base = deps.authorStore(sql);
@@ -840,6 +847,7 @@ async function defaultHebrewNames(
       hit = resolveHebrewNames(englishName, {
         store,
         soundStore: store,
+        strictLabel: deps.strictLabel,
         wikidataAnswers: (name) => {
           if (batchError !== null && unknown.includes(name)) throw batchError;
           return answers.get(name);
@@ -1178,12 +1186,17 @@ export async function main(
   }
 }
 
+/** Overrides used only when invoked as a CLI entrypoint. */
+export function cliOverrides(): Partial<RunDeps> {
+  return { strictLabel: wikidataHebrewAuthorStrict };
+}
+
 if (import.meta.main) {
   try {
     const policy = { timeoutMs: 25000, pauseMs: 1000 };
     setProviderRetry(policy);
     setSimaniaRetry(policy);
-    Deno.exit(await main());
+    Deno.exit(await main(Deno.args, cliOverrides()));
   } catch (error) {
     console.error(
       error instanceof Error ? error.message : "Link measurement failed.",

@@ -47,19 +47,21 @@ export type HebrewNameDeps = {
   store: Pick<AuthorStore, "find">;
   /** Store handed to `soundNames` (it decides whether writes happen). */
   soundStore?: AuthorStore;
+  /** Strict Wikidata label lookup for the English name, tried after DB names. */
+  strictLabel?: (englishName: string) => Promise<string | null>;
   /** This run's Wikidata answers for the name. */
   wikidataAnswers: (name: string) => string[] | undefined;
   /** Sound lookup for the English name. */
   sound: (name: string) => Promise<string | null>;
   now: () => Date;
   /** Called with the failing step before the error propagates. */
-  onFailure?: (step: "db" | "sound", error: unknown) => void;
+  onFailure?: (step: "db" | "wikidata" | "sound", error: unknown) => void;
 };
 
 /**
  * Hebrew names of an English author: DB names (non-wikidata sources first),
- * then this run's Wikidata answers, then, only if both are empty, the sound
- * lookup.
+ * then the strict Wikidata label (when provided), then this run's Wikidata
+ * batch answers, then, only if all are empty, the sound lookup.
  */
 export async function resolveHebrewNames(
   name: string,
@@ -79,8 +81,19 @@ export async function resolveHebrewNames(
       Number(x.source === "wikidata") - Number(y.source === "wikidata")
     )
     .map((row) => row.name);
+  let strict: string[] = [];
+  if (deps.strictLabel) {
+    let label: string | null;
+    try {
+      label = await deps.strictLabel(name);
+    } catch (error) {
+      deps.onFailure?.("wikidata", error);
+      throw error;
+    }
+    if (label) strict = [label];
+  }
   const knownNames = [
-    ...new Set([...stored, ...(deps.wikidataAnswers(name) ?? [])]),
+    ...new Set([...stored, ...strict, ...(deps.wikidataAnswers(name) ?? [])]),
   ];
   if (knownNames.length > 0) return knownNames;
   try {
