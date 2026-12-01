@@ -18,6 +18,7 @@ import {
   nliOriginal,
   wikidataHebrew,
   wikidataHebrewAuthors,
+  wikidataHebrewAuthorStrict,
   wikidataOriginals,
   wiktionaryGlosses,
 } from "../supabase/functions/_shared/bridges.ts";
@@ -215,6 +216,7 @@ export interface RunDeps {
   ) => Promise<string[]>;
   insertEdition: (sql: Sql, edition: EditionRow) => Promise<void>;
   wikidataHebrewAuthors: (names: string[]) => Promise<Map<string, string[]>>;
+  strictLabel?: (englishName: string) => Promise<string | null>;
   wikidataOriginals: (titles: string[]) => Promise<Map<string, string[]>>;
   nliOriginal: (
     title: string,
@@ -362,6 +364,7 @@ const runDefaults: RunDeps = {
     `;
   },
   wikidataHebrewAuthors,
+  strictLabel: undefined,
   wikidataOriginals,
   nliOriginal,
   wiktionaryGlosses,
@@ -1474,6 +1477,7 @@ async function mainInner(
               resolveHebrewNames(name, {
                 store,
                 soundStore: guarded,
+                strictLabel: deps.strictLabel,
                 wikidataAnswers: (n) => wikidataNames.get(n),
                 sound: async (englishName) => {
                   const answer = await deps.hebrewAuthorBySound(englishName);
@@ -2199,10 +2203,15 @@ export function applyCliProviderPolicy(): void {
   setSimaniaRetry(policy);
 }
 
+/** Overrides used only when invoked as a CLI entrypoint. */
+export function cliOverrides(): Partial<RunDeps> {
+  return { strictLabel: wikidataHebrewAuthorStrict };
+}
+
 if (import.meta.main) {
   applyCliProviderPolicy();
   try {
-    Deno.exit(await main());
+    Deno.exit(await main(Deno.args, cliOverrides()));
   } catch (error) {
     console.error(
       error instanceof Error ? error.message : "Rematch cached failed.",
