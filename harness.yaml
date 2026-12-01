@@ -27,15 +27,16 @@ cursor:
 
 agy:
   enabled: false  # 2026-12-01 operator: model ids stale (CLI now offers Gemini 4 Hydrogen); Gemini quota at 100% until Sun Dec 6 anyway
-  # agy 1.4.12 rejects --effort for its Claude models (checked 2026-11-05), so reviews and
-  # escalation use Gemini, and the Opus attempt sets no effort.
+  # 2026-12-01: model ids taken verbatim from `agy models` (agy 1.5.20). It now offers only
+  # gemini-4-hydrogen-{low,medium,high,xhigh}; the Claude models are gone. Re-enable after the
+  # Gemini quota reset (Sun Dec 6) and prove it with `harness doctor` or one trivial agy call.
   implementation_sequence:
-    - model: gemini-3.8-flash-medium
-    - model: gemini-3.8-flash-high
-    - model: claude-opus-4-6-thinking
-  review_model: gemini-3.8-flash-high
+    - model: gemini-4-hydrogen-medium
+    - model: gemini-4-hydrogen-high
+    - model: gemini-4-hydrogen-xhigh
+  review_model: gemini-4-hydrogen-high
   review_effort: high
-  escalation_model: gemini-3.8-flash-high
+  escalation_model: gemini-4-hydrogen-xhigh
   escalation_effort: high
 
 claude:
