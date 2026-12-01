@@ -1960,3 +1960,10 @@ sprints:
         file: tasks/sprint-56-db-reader/01-reader-credentials.md
         stage: 1
         depends_on: []
+  S57-verify-cases:
+    name: move real-book regression cases of the verify scripts out of the repo
+    tasks:
+      S57-T0:
+        file: tasks/sprint-57-verify-cases/00-verify-cases-out.md
+        stage: 1
+        depends_on: []
