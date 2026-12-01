@@ -8,7 +8,12 @@ import {
   nameKey,
 } from "../supabase/functions/_shared/authors.ts";
 import { sqlAuthorStore } from "./lib/author-store.ts";
-import { type AuditBridge, auditLink, type Reason } from "./lib/link-audit.ts";
+import {
+  type AuditBridge,
+  auditLink,
+  type InfoFlag,
+  type Reason,
+} from "./lib/link-audit.ts";
 import { openProdDb } from "./lib/prod-db.ts";
 import { cachedFetch } from "./lib/provider-cache.ts";
 import { cacheDir } from "./lib/run-dirs.ts";
@@ -117,13 +122,13 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const COUNTED_REASONS: Reason[] = [
+const COUNTED_REASONS = [
   "non_hebrew_edition",
   "author_mismatch",
   "adaptation_marker",
   "title_differ",
   "no_original",
-];
+] as const satisfies readonly Reason[];
 
 export async function main(
   args: string[] = Deno.args,
@@ -163,7 +168,11 @@ export async function main(
 
     const counts = Object.fromEntries(
       COUNTED_REASONS.map((reason) => [reason, 0]),
-    ) as Record<Reason, number>;
+    ) as Record<(typeof COUNTED_REASONS)[number], number>;
+    const infoCounts: Record<InfoFlag, number> = {
+      nli_record_author_differs: 0,
+      title_unknown: 0,
+    };
     let suspects = 0;
     let failed = 0;
     const lines: string[] = [];
@@ -222,7 +231,15 @@ export async function main(
         siblingTitles,
       });
       if (result.suspect) suspects++;
-      for (const reason of result.reasons) counts[reason]++;
+      for (const reason of result.reasons) {
+        if (reason in counts) {
+          counts[reason as (typeof COUNTED_REASONS)[number]]++;
+        } else if (
+          reason === "nli_record_author_differs" || reason === "title_unknown"
+        ) {
+          infoCounts[reason]++;
+        }
+      }
       lines.push(JSON.stringify({ ...base, ...result }));
     }
     await deps.writeOutput(
@@ -232,6 +249,7 @@ export async function main(
     deps.log(
       JSON.stringify({ ...counts, suspects, failed, links: links.length }),
     );
+    deps.log(JSON.stringify({ info: infoCounts }));
     return 0;
   } finally {
     globalThis.fetch = originalFetch;
