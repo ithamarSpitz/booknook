@@ -14,7 +14,7 @@ const glosses = (answers: Record<string, string[]>) => (word: string) =>
 
 Deno.test("dictionaryScore covers a translated content word", async () => {
   assertEquals(
-    await dictionaryScore("עשב", "Grass", glosses({ עשב: ["grass"] })),
+    await dictionaryScore("אבן", "Stone", glosses({ אבן: ["stone"] })),
     1,
   );
 });
@@ -39,10 +39,10 @@ Deno.test("pickByDictionary picks the unique score above the threshold", async (
 
 Deno.test("pickByDictionary rejects ties and scores below one half", async () => {
   assertEquals(
-    await pickByDictionary("Grass", [
-      { simania_id: 1, title: "עשב" },
-      { simania_id: 2, title: "דשא" },
-    ], glosses({ עשב: ["grass"], דשא: ["grass"] })),
+    await pickByDictionary("Stone", [
+      { simania_id: 1, title: "אבן" },
+      { simania_id: 2, title: "סלע" },
+    ], glosses({ אבן: ["stone"], סלע: ["stone"] })),
     null,
   );
   assertEquals(
@@ -77,18 +77,18 @@ Deno.test("wiktionaryGlosses handles missing pages and reads only Hebrew definit
   );
   await withFetch(
     (input) => {
-      assert(String(input).endsWith(`/${encodeURIComponent("עשב")}`));
+      assert(String(input).endsWith(`/${encodeURIComponent("אבן")}`));
       return Promise.resolve(
         new Response(JSON.stringify({
           en: [{ definitions: [{ definition: "weed" }] }],
           he: [
-            { definitions: [{ definition: "<b>Grass</b>" }] },
-            { definitions: [{ definition: "HERB" }] },
+            { definitions: [{ definition: "<b>Stone</b>" }] },
+            { definitions: [{ definition: "ROCK" }] },
           ],
         })),
       );
     },
-    async () => assertEquals(await wiktionaryGlosses("עשב"), ["grass", "herb"]),
+    async () => assertEquals(await wiktionaryGlosses("אבן"), ["stone", "rock"]),
   );
 });
 
@@ -100,7 +100,7 @@ Deno.test("wiktionaryGlosses retries a server error then throws ProviderError", 
       return Promise.resolve(new Response("down", { status: 500 }));
     },
     async () => {
-      await assertRejects(() => wiktionaryGlosses("עשב"), ProviderError);
+      await assertRejects(() => wiktionaryGlosses("אבן"), ProviderError);
     },
   );
   assertEquals(calls, 2);

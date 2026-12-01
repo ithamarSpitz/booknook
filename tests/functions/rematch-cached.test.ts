@@ -107,7 +107,7 @@ Deno.test("dry run skips an NLI English mismatch and keeps a null answer", async
     nliOriginal: () => Promise.resolve({ title: "Battle of Corrin" }),
   }, [{
     ...work(325603),
-    original_title: "Dune: The Graphic Novel, Book 1",
+    original_title: "Zephyr Reach: The Graphic Novel, Book 1",
   }]);
   assertEquals(await main([], mismatch.deps), 0);
   assertEquals(last(mismatch.lines).skipped, { nli_english_mismatch: 1 });

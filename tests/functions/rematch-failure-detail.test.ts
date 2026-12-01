@@ -17,7 +17,7 @@ Deno.test("provider failure skip includes the Wikidata error detail", async () =
       Promise.resolve([{
         id: "work-1",
         hardcover_id: 434661,
-        original_title: "The Painted Veil",
+        original_title: "The Gilded Curtain",
         original_authors: ["Stephen King"],
       }]),
     authorStore: () => memoryAuthorStore(),
@@ -45,7 +45,7 @@ Deno.test("provider failure skip includes the Wikidata error detail", async () =
   assertEquals(await main([], deps), 0);
   assertEquals(JSON.parse(lines[0]), {
     hardcover_id: 434661,
-    title: "The Painted Veil",
+    title: "The Gilded Curtain",
     skipped: "provider_failure",
     failures: [{ provider: "wikidata", error: "boom" }],
   });
@@ -97,7 +97,7 @@ Deno.test("resolveMatch reports a failed author-hint query as db", async () => {
       wikidataOriginal: () => Promise.resolve(null),
       nliOriginal: () =>
         Promise.resolve({
-          title: "The Painted Veil",
+          title: "The Gilded Curtain",
           author: "",
           source: "NLI",
         }),
