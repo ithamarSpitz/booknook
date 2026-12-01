@@ -28,6 +28,7 @@ import {
 import { inUseBySource, inUseWorkIds, openProdDb } from "./lib/prod-db.ts";
 import {
   cachedFetch,
+  isCachedFresh,
   type CacheStats,
   newStats,
 } from "./lib/provider-cache.ts";
@@ -38,7 +39,11 @@ import { newRunId, openRunOut, readResume } from "./lib/run-out.ts";
 import { historyRecorder } from "./lib/run-history.ts";
 import { matcherVersion } from "./lib/matcher-version.ts";
 import { runsDir } from "./lib/run-dirs.ts";
-import { fetchSimaniaPage, pageOriginal } from "./lib/simania-page.ts";
+import {
+  fetchSimaniaPage,
+  pageOriginal,
+  simaniaPageUrl,
+} from "./lib/simania-page.ts";
 import { type TitleContext, titleVerdict } from "./lib/title-rules.ts";
 
 export interface InUseWork {
@@ -784,6 +789,8 @@ export interface RunDeps {
   strictLabel?: (englishName: string) => Promise<string | null>;
   /** Raw page bridge (CLI only); main adds spacing, the cap and the count. */
   pageOriginal?: (simaniaId: number) => Promise<{ title: string } | null>;
+  /** When true, the on-disk cache already has this page; spacing and the cap do not apply. */
+  pageCached?: (simaniaId: number) => Promise<boolean>;
   /** Minimum gap between page fetch starts. */
   pageSpacingMs: number;
   hebrewAuthorBySound: (englishName: string) => Promise<string | null>;
@@ -1055,45 +1062,64 @@ export async function main(
         ((author, title) => deps.loadSiblingTitles(sql!, author, title)),
     };
     let pageFetches = 0;
+    let pageCalls = 0;
     let lastPageStart = 0;
     let pageErrors = 0;
     let consecutivePageErrors = 0;
     const rawPage = deps.pageOriginal;
+    const pageCached = deps.pageCached ??
+      (cacheDir
+        ? (id: number) => isCachedFresh(simaniaPageUrl(id), { dir: cacheDir })
+        : () => Promise.resolve(false));
+    const pageMemo = new Map<number, Promise<{ title: string } | null>>();
     const pageProvider = rawPage
-      ? async (id: number) => {
-        if (pageFetches >= requested.pageCap) {
-          throw new PageCapError(requested.pageCap);
-        }
-        pageFetches++;
-        const wait = lastPageStart + deps.pageSpacingMs - Date.now();
-        if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-        lastPageStart = Date.now();
-        try {
-          const original = await rawPage(id);
-          consecutivePageErrors = 0;
-          return original;
-        } catch (error) {
-          if (!(error instanceof PageServerError)) throw error;
-          pageErrors++;
-          consecutivePageErrors++;
-          deps.error(JSON.stringify({
-            warn: "simania_page_error",
-            simania_id: error.simaniaId,
-            status: error.status,
-          }));
-          if (
-            consecutivePageErrors >= PAGE_ERRORS_CONSECUTIVE_MAX ||
-            (pageFetches >= PAGE_ERRORS_RATE_MIN_FETCHES &&
-              pageErrors / pageFetches > PAGE_ERRORS_RATE_MAX)
-          ) {
-            throw new PageErrorsError(
-              consecutivePageErrors,
-              pageErrors,
-              pageFetches,
-            );
+      ? (id: number) => {
+        pageCalls++;
+        const hit = pageMemo.get(id);
+        if (hit) return hit;
+        const run = async (): Promise<{ title: string } | null> => {
+          const cached = await pageCached(id);
+          if (!cached) {
+            if (pageFetches >= requested.pageCap) {
+              throw new PageCapError(requested.pageCap);
+            }
+            pageFetches++;
+            const wait = lastPageStart + deps.pageSpacingMs - Date.now();
+            if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+            lastPageStart = Date.now();
           }
-          return null;
-        }
+          try {
+            const original = await rawPage(id);
+            if (!cached) consecutivePageErrors = 0;
+            return original;
+          } catch (error) {
+            pageMemo.delete(id);
+            if (!(error instanceof PageServerError)) throw error;
+            pageErrors++;
+            consecutivePageErrors++;
+            deps.error(JSON.stringify({
+              warn: "simania_page_error",
+              simania_id: error.simaniaId,
+              status: error.status,
+            }));
+            if (
+              consecutivePageErrors >= PAGE_ERRORS_CONSECUTIVE_MAX ||
+              (pageFetches >= PAGE_ERRORS_RATE_MIN_FETCHES &&
+                pageErrors / pageFetches > PAGE_ERRORS_RATE_MAX)
+            ) {
+              throw new PageErrorsError(
+                consecutivePageErrors,
+                pageErrors,
+                pageFetches,
+              );
+            }
+            return null;
+          }
+        };
+        const promise = run();
+        pageMemo.set(id, promise);
+        promise.catch(() => pageMemo.delete(id));
+        return promise;
       }
       : undefined;
     const providers: UnlinkedEvidenceProviders = {
@@ -1326,7 +1352,13 @@ export async function main(
       };
     const summary = {
       ...measurement,
-      ...(pageProvider ? { page_fetches: pageFetches, page_errors: pageErrors } : {}),
+      ...(pageProvider
+        ? {
+          page_fetches: pageFetches,
+          page_calls: pageCalls,
+          page_errors: pageErrors,
+        }
+        : {}),
       ...(requested.all ? {} : { in_use_by_source: inUseBySource(works) }),
       ...(wrongSample ? { wrong_sample: wrongSample } : {}),
       ...(hebrew ? { hebrew } : {}),

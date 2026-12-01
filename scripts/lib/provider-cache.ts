@@ -284,6 +284,58 @@ async function sha256(text: string): Promise<string> {
     .map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+type CacheEntryMeta = {
+  v: number;
+  savedAt: number;
+  empty?: boolean;
+};
+
+type CacheEntryOnDisk = CacheEntryMeta & {
+  status: number;
+  body: string;
+  contentType?: string | null;
+};
+
+function entryTtl(entry: CacheEntryMeta, options: CacheOptions): number {
+  return options.ttlMs ?? (entry.empty ? EMPTY_TTL_MS : NON_EMPTY_TTL_MS);
+}
+
+function isFreshEntry(
+  entry: CacheEntryMeta,
+  options: CacheOptions,
+  at: number,
+): boolean {
+  return entry.v === ENTRY_VERSION && at - entry.savedAt <= entryTtl(entry, options);
+}
+
+async function requestCacheKey(
+  method: string,
+  url: string,
+  body: string,
+): Promise<string> {
+  return sha256(JSON.stringify([method, url, normalizeBody(body)]));
+}
+
+/** True when a GET of `url` with no body would be served from cache, not the network. */
+export async function isCachedFresh(
+  url: string,
+  options: CacheOptions,
+): Promise<boolean> {
+  const request = new Request(url);
+  const parsed = new URL(request.url);
+  if (!HOSTS.has(parsed.hostname)) return false;
+  const fs = options.fs ?? denoFs;
+  const now = options.now ?? Date.now;
+  const key = await requestCacheKey(request.method, request.url, "");
+  const path = `${options.dir}/${key}.json`;
+  try {
+    const entry = JSON.parse(await fs.readTextFile(path)) as CacheEntryMeta;
+    return isFreshEntry(entry, options, now());
+  } catch {
+    return false;
+  }
+}
+
 /** Drops the per-call JSON-RPC `id` (a running counter) so equal requests share a key. */
 function normalizeBody(body: string): string {
   try {
@@ -324,15 +376,11 @@ export function cachedFetch(
     if (group === "hardcover" && isBudgetQuery(body)) {
       return fetchImpl(input, init);
     }
-    const key = await sha256(
-      JSON.stringify([request.method, request.url, normalizeBody(body)]),
-    );
+    const key = await requestCacheKey(request.method, request.url, body);
     const path = `${options.dir}/${key}.json`;
     try {
-      const entry = JSON.parse(await fs.readTextFile(path));
-      const ttl = options.ttlMs ??
-        (entry.empty ? EMPTY_TTL_MS : NON_EMPTY_TTL_MS);
-      if (entry.v === ENTRY_VERSION && now() - entry.savedAt <= ttl) {
+      const entry = JSON.parse(await fs.readTextFile(path)) as CacheEntryOnDisk;
+      if (isFreshEntry(entry, options, now())) {
         bump(group, "hits");
         const nullBody = [101, 204, 205, 304].includes(entry.status);
         return new Response(nullBody ? null : entry.body, {

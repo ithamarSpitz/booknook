@@ -826,7 +826,7 @@ Measured on 2026-11-22, on 30 proposals where NLI's original disagreed with the 
 - **Page errors.** A Simania book page answers one of three ways. A 404 is an empty page (no original). A 5xx is a `page_error`: the book stays unbridged for this run, one stderr line `{"warn":"simania_page_error","simania_id":<id>,"status":<status>}` is logged, the work is not `failed`, and nothing is retried. Everything else is a block: any other non-2xx (including 403 and 429), a 200 whose `<title>` elements include none containing `סימניה`, or any challenge title.
 - **Block stop.** A block is not a per-work `failed`: the run stops at once, exits 3, logs `{"error":"simania_page_blocked", ...}`, writes no summary, and nothing retries.
 - **Page-error stop.** The run stops with exit 5 and `{"error":"simania_page_errors","consecutive":n,"page_errors":n,"page_fetches":n}`, with no summary, when 3 consecutive page fetches were 5xx, or when `page_errors` is more than 1% of `page_fetches` (checked only from 100 page fetches on). A successful page fetch resets the consecutive count.
-- **Page cap.** `--page-cap <n>` (default 3000) stops the run cleanly with exit 4 and `{"error":"page_cap_reached", ...}` when another fetch would exceed it. The summary reports `page_fetches` and `page_errors` when the provider is set.
+- **Page cap.** `--page-cap <n>` (default 3000) stops the run cleanly with exit 4 and `{"error":"page_cap_reached", ...}` when another **live** page fetch would exceed it. Spacing and the cap apply only to live fetches. A cache-fresh page (`isCachedFresh` on the book URL) costs nothing against either, and a repeat `simania_id` in one run is served from a per-run memo. The summary reports `page_fetches` (live), `page_calls` (all, including cache and memo), and `page_errors` when the provider is set.
 
 Only `catalog_checked` and `no_english_author` count as fine. The output keeps `missed_rate_low` and `missed_rate_high`, and adds `missed_rate_strict_high`, which also counts every other evidence class as unknown. `hebrew_label_titles` lists only works whose class is the Hebrew-label one.
 
@@ -858,6 +858,7 @@ Measured on 2026-11-26 (local DB copy, `rematch:cached --concurrency 4 --cache-d
   - Hardcover: 200 JSON without `errors`.
 - **Expiry and versioning:** a non-empty answer is kept 30 days and an empty one (no results, Wiktionary 404) 7 days. Failures are never stored. Entries carry `"v":2`, and an entry with another version is a miss.
 - **Stats:** the stats count hits, misses, stored and rejected per provider group.
+- **Freshness probe:** `isCachedFresh(url, options)` is read-only: it never writes, deletes or bumps stats. It returns true exactly when `cachedFetch` would serve a GET of `url` with no body from cache, using the same key and TTL rules as `cachedFetch`.
 
 **Matcher version (S54).** `matcherVersion()` is the first 12 hex digits of the SHA-256 of the contents of `scripts/rematch-cached.ts`, `scripts/measure-links.ts`, every `scripts/lib/*.ts` and every `supabase/functions/_shared/*.ts`. Files are taken in sorted path order, each prefixed with its repo-relative path with `/` separators, with CRLF normalized to LF. It is the same on Windows and Linux for the same checkout.
 
