@@ -97,7 +97,7 @@ Deno.test("--hebrew skips an NLI English mismatch", async () => {
     resolveMatch: () =>
       Promise.resolve({
         found: {
-          book: { ...kingBook, title: "Dune: The Graphic Novel, Book 1" },
+          book: { ...kingBook, title: "Zephyr Reach: The Graphic Novel, Book 1" },
           status: "wikidata",
         },
         failed: false,

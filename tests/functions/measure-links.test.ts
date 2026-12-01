@@ -16,8 +16,8 @@ import {
 
 const HEBREW_EDITION = {
   simania_id: 101,
-  title: "התלקחות",
-  author: "סוזן קולינס",
+  title: "נצנוץ",
+  author: "דנה אברמוב",
 };
 
 function hebrewProviders(options: {
@@ -41,7 +41,7 @@ Deno.test("Hebrew edition decision covers all four kinds", async () => {
   assertEquals(
     await decideHebrewEdition(
       HEBREW_EDITION,
-      hebrewProviders({ nli: "Catching Fire" }),
+      hebrewProviders({ nli: "Rising Embers" }),
     ),
     "translation_with_original",
   );
@@ -66,19 +66,19 @@ Deno.test("Hebrew edition decision covers all four kinds", async () => {
 });
 
 const WORK = {
-  original_title: "Catching Fire",
-  original_authors: ["Suzanne Collins"],
+  original_title: "Rising Embers",
+  original_authors: ["Dana Abramov"],
 };
 
 function providers(
   originals: { nli?: string | null; wikidata?: string | null },
 ): MeasureProviders {
   return {
-    hebrewAuthor: () => Promise.resolve("סוזן קולינס"),
+    hebrewAuthor: () => Promise.resolve("דנה אברמוב"),
     searchBooks: (_query, _limit, offset) =>
       Promise.resolve(
         offset === 0
-          ? [{ id: 101, title: "התלקחות", author: "סוזן קולינס" }]
+          ? [{ id: 101, title: "נצנוץ", author: "דנה אברמוב" }]
           : [],
       ),
     nliOriginal: () =>
@@ -95,7 +95,7 @@ Deno.test("NLI original equal to the English title is a missed translation", asy
     await decideMissedTranslation(
       WORK,
       new Set(),
-      providers({ nli: "Catching Fire" }),
+      providers({ nli: "Rising Embers" }),
     ),
     { missed: true, failed: false, class: "missed" },
   );
@@ -162,22 +162,22 @@ Deno.test("unlinked work classification covers every class", async () => {
       WORK,
       new Set(),
       evidenceProviders({
-        label: "התלקחות",
-        books: [{ id: 101, title: "התלקחות", author: "סוזן קולינס" }],
+        label: "נצנוץ",
+        books: [{ id: 101, title: "נצנוץ", author: "דנה אברמוב" }],
       }),
     ),
-    { class: "missed", via: "wikidata_he", hebrewLabel: "התלקחות" },
+    { class: "missed", via: "wikidata_he", hebrewLabel: "נצנוץ" },
   );
   assertEquals(
     await classifyUnlinkedWork(
       WORK,
       new Set(),
       evidenceProviders({
-        label: "התלקחות",
-        books: [{ id: 102, title: "התלקחות", author: "עמוס עוז" }],
+        label: "נצנוץ",
+        books: [{ id: 102, title: "נצנוץ", author: "יואב מרקוביץ" }],
       }),
     ),
-    { class: "hebrew_label_unconfirmed", hebrewLabel: "התלקחות" },
+    { class: "hebrew_label_unconfirmed", hebrewLabel: "נצנוץ" },
   );
 });
 
@@ -206,7 +206,7 @@ Deno.test("Wikidata entity with a different author is not accepted", async () =>
       return Promise.resolve(Response.json({
         entities: {
           Q1: {
-            labels: { he: { value: "התלקחות" } },
+            labels: { he: { value: "נצנוץ" } },
             descriptions: { en: { value: "novel by Another Writer" } },
             claims: {
               P50: [{
