@@ -64,8 +64,30 @@ export class PageCapError extends Error {
   }
 }
 
+/** A Simania book page answered 5xx: a server error, not a block. */
+export class PageServerError extends Error {
+  constructor(readonly simaniaId: number, readonly status: number) {
+    super(`simania_page_error: HTTP ${status}`);
+  }
+}
+
+/** Too many page 5xx (3 consecutive, or more than 1% overall): the run must stop. */
+export class PageErrorsError extends Error {
+  constructor(
+    readonly consecutive: number,
+    readonly pageErrors: number,
+    readonly pageFetches: number,
+  ) {
+    super("simania_page_errors");
+  }
+}
+
 export const EXIT_PAGE_BLOCKED = 3;
 export const EXIT_PAGE_CAP = 4;
+export const EXIT_PAGE_ERRORS = 5;
+const PAGE_ERRORS_CONSECUTIVE_MAX = 3;
+const PAGE_ERRORS_RATE_MIN_FETCHES = 100;
+const PAGE_ERRORS_RATE_MAX = 0.01;
 const DEFAULT_PAGE_CAP = 3000;
 const PAGE_SPACING_MS = 1000;
 const CHALLENGE_TITLE =
@@ -96,7 +118,11 @@ export async function fetchPageOriginal(
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     if (/returned HTTP 404$/.test(message)) return null;
-    if (/returned HTTP \d+$/.test(message)) {
+    const status = /returned HTTP (\d+)$/.exec(message);
+    if (status && /^5\d\d$/.test(status[1])) {
+      throw new PageServerError(id, Number(status[1]));
+    }
+    if (status) {
       throw new PageBlockedError(id, message);
     }
     throw error;
@@ -533,7 +559,10 @@ export async function decideMissedTranslation(
       : "catalog_checked";
     return { missed: false, failed: false, class: evidence };
   } catch (error) {
-    if (error instanceof PageBlockedError || error instanceof PageCapError) {
+    if (
+      error instanceof PageBlockedError || error instanceof PageCapError ||
+      error instanceof PageErrorsError
+    ) {
       throw error;
     }
     return { missed: false, failed: true, class: "failed" };
@@ -1027,6 +1056,8 @@ export async function main(
     };
     let pageFetches = 0;
     let lastPageStart = 0;
+    let pageErrors = 0;
+    let consecutivePageErrors = 0;
     const rawPage = deps.pageOriginal;
     const pageProvider = rawPage
       ? async (id: number) => {
@@ -1037,7 +1068,32 @@ export async function main(
         const wait = lastPageStart + deps.pageSpacingMs - Date.now();
         if (wait > 0) await new Promise((r) => setTimeout(r, wait));
         lastPageStart = Date.now();
-        return rawPage(id);
+        try {
+          const original = await rawPage(id);
+          consecutivePageErrors = 0;
+          return original;
+        } catch (error) {
+          if (!(error instanceof PageServerError)) throw error;
+          pageErrors++;
+          consecutivePageErrors++;
+          deps.error(JSON.stringify({
+            warn: "simania_page_error",
+            simania_id: error.simaniaId,
+            status: error.status,
+          }));
+          if (
+            consecutivePageErrors >= PAGE_ERRORS_CONSECUTIVE_MAX ||
+            (pageFetches >= PAGE_ERRORS_RATE_MIN_FETCHES &&
+              pageErrors / pageFetches > PAGE_ERRORS_RATE_MAX)
+          ) {
+            throw new PageErrorsError(
+              consecutivePageErrors,
+              pageErrors,
+              pageFetches,
+            );
+          }
+          return null;
+        }
       }
       : undefined;
     const providers: UnlinkedEvidenceProviders = {
@@ -1270,7 +1326,7 @@ export async function main(
       };
     const summary = {
       ...measurement,
-      ...(pageProvider ? { page_fetches: pageFetches } : {}),
+      ...(pageProvider ? { page_fetches: pageFetches, page_errors: pageErrors } : {}),
       ...(requested.all ? {} : { in_use_by_source: inUseBySource(works) }),
       ...(wrongSample ? { wrong_sample: wrongSample } : {}),
       ...(hebrew ? { hebrew } : {}),
@@ -1298,6 +1354,15 @@ export async function main(
         page_cap: error.cap,
       }));
       return EXIT_PAGE_CAP;
+    }
+    if (error instanceof PageErrorsError) {
+      deps.error(JSON.stringify({
+        error: "simania_page_errors",
+        consecutive: error.consecutive,
+        page_errors: error.pageErrors,
+        page_fetches: error.pageFetches,
+      }));
+      return EXIT_PAGE_ERRORS;
     }
     throw error;
   } finally {
