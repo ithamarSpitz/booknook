@@ -28,11 +28,11 @@ import {
 import { inUseBySource, inUseWorkIds, openProdDb } from "./lib/prod-db.ts";
 import {
   cachedFetch,
-  isCachedFresh,
   type CacheStats,
+  isCachedFresh,
   newStats,
 } from "./lib/provider-cache.ts";
-import { cacheDir as resolveCacheDir } from "./lib/run-dirs.ts";
+import { cacheDir as resolveCliCacheDir } from "./lib/run-dirs.ts";
 import { statsSession } from "./lib/provider-stats.ts";
 import { throttledWikimediaFetch } from "./lib/provider-throttle.ts";
 import { newRunId, openRunOut, readResume } from "./lib/run-out.ts";
@@ -787,6 +787,10 @@ export interface RunDeps {
   authorStore: (sql: Sql) => AuthorStore;
   wikidataHebrewAuthors: (names: string[]) => Promise<Map<string, string[]>>;
   strictLabel?: (englishName: string) => Promise<string | null>;
+  resolveCacheDir: (
+    args: string[],
+    env: { get(name: string): string | undefined },
+  ) => string | null;
   /** Raw page bridge (CLI only); main adds spacing, the cap and the count. */
   pageOriginal?: (simaniaId: number) => Promise<{ title: string } | null>;
   /** When true, the on-disk cache already has this page; spacing and the cap do not apply. */
@@ -817,6 +821,12 @@ export const runDefaults: RunDeps = {
   authorStore: (sql) => sqlAuthorStore(sql),
   wikidataHebrewAuthors,
   strictLabel: undefined,
+  resolveCacheDir: (args) => {
+    if (args.includes("--no-cache")) return null;
+    const index = args.indexOf("--cache-dir");
+    const dir = index >= 0 ? args[index + 1] : undefined;
+    return dir === undefined || dir === "" ? null : dir;
+  },
   pageOriginal: undefined,
   pageSpacingMs: PAGE_SPACING_MS,
   hebrewAuthorBySound: (englishName) =>
@@ -1035,7 +1045,7 @@ export async function main(
   const originalFetch = globalThis.fetch;
   const cacheStats: CacheStats = newStats();
   const session = statsSession();
-  const cacheDir = resolveCacheDir(args, Deno.env);
+  const cacheDir = deps.resolveCacheDir(args, Deno.env);
   globalThis.fetch = session.wrap(
     throttledWikimediaFetch(originalFetch),
     cacheDir
@@ -1412,6 +1422,7 @@ export async function main(
 export function cliOverrides(): Partial<RunDeps> {
   return {
     strictLabel: wikidataHebrewAuthorStrict,
+    resolveCacheDir: resolveCliCacheDir,
     pageOriginal: fetchPageOriginal,
   };
 }
