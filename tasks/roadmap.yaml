@@ -1998,3 +1998,15 @@ sprints:
         stage: 2
         depends_on:
         - S57p-T1
+  S58-recall-fixes:
+    name: strict label + writer-checked batch for Hebrew author names; ?/! subtitle boundary
+    tasks:
+      S58-T1:
+        file: tasks/sprint-58-recall-fixes/01-names.md
+        stage: 1
+        depends_on: []
+      S58-T2:
+        file: tasks/sprint-58-recall-fixes/02-question-subtitle.md
+        stage: 2
+        depends_on:
+        - S58-T1
