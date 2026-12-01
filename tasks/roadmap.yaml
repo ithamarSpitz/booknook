@@ -2051,3 +2051,15 @@ sprints:
         stage: 3
         depends_on:
         - S60-T2
+  S61-nli-names:
+    name: NLI author names (positive route by heading majority, skeleton filter, sound check) and the no_hebrew_editions negative with its error term
+    tasks:
+      S61-T1:
+        file: tasks/sprint-61-nli-names/01-nli-names-lib.md
+        stage: 1
+        depends_on: []
+      S61-T2:
+        file: tasks/sprint-61-nli-names/02-measure-nli-names.md
+        stage: 2
+        depends_on:
+        - S61-T1
