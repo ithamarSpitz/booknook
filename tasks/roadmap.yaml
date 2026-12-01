@@ -1953,3 +1953,10 @@ sprints:
         stage: 5
         depends_on:
         - S55-T4
+  S56-db-reader:
+    name: read-only operator runs use the dedicated booknook_reader role
+    tasks:
+      S56-T1:
+        file: tasks/sprint-56-db-reader/01-reader-credentials.md
+        stage: 1
+        depends_on: []
