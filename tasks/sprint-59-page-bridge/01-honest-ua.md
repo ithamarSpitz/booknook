@@ -9,6 +9,7 @@ depends_on: []
 allowed_paths:
   - scripts/lib/simania-page.ts
   - scripts/lib/provider-cache.ts
+  - supabase/functions/_shared/simania.ts
   - tests/functions/simania-page.test.ts
   - tests/functions/simania-page-ua.test.ts
   - tests/functions/provider-cache-simania-page.test.ts
@@ -41,6 +42,7 @@ No specific book may appear in code, tests or config: no real titles (English or
 ## Change 1: honest UA and the canonical page URL (simania-page.ts)
 
 - Remove `BROWSER_USER_AGENT`. `fetchSimaniaPage` sends `User-Agent: BookNook/0.1 (personal Hebrew reading list)`, the same string the Simania MCP client (`supabase/functions/_shared/simania.ts`) sends. Export it as one constant and use it from both places, or import the MCP one; don't keep two copies.
+  - In `supabase/functions/_shared/simania.ts` the only allowed change is exporting that constant (e.g. `export const SIMANIA_USER_AGENT = "BookNook/0.1 (personal Hebrew reading list)"`) and using it where the literal is today. Its value and every other line stay unchanged.
 - `simaniaPageUrl(id)` becomes `https://simania.co.il/book/<id>`. That is the canonical book URL the Simania MCP returns, and Simania's robots.txt lists `Allow: /book/*`. (Planner change, for the operator's read.)
 - Timeout, method, the non-2xx throw and `pageOriginal` parsing are unchanged. Don't add retries, header tricks or any handling that works around a block: a non-2xx or non-book page is an error.
 - `link-proposal.ts` keeps calling `fetchSimaniaPage`. No change is needed there beyond what follows from simania-page.ts. If a change is needed, STOP and report: link-proposal.ts is not in `allowed_paths`.
