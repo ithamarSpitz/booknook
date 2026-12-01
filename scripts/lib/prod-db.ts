@@ -38,7 +38,14 @@ export function readEnvFile(path: string): Record<string, string> {
   return values;
 }
 
-export function loadOperatorEnv(): { dbPassword: string; dbHost?: string } {
+export type OperatorEnv = {
+  dbPassword: string;
+  dbHost?: string;
+  readerUser?: string;
+  readerPassword?: string;
+};
+
+export function loadOperatorEnv(): OperatorEnv {
   const envFile = Deno.env.get("BOOKNOOK_ENV_FILE")?.trim();
   if (!envFile) {
     throw new Error("BOOKNOOK_ENV_FILE is missing.");
@@ -65,7 +72,14 @@ export function loadOperatorEnv(): { dbPassword: string; dbHost?: string } {
   }
 
   const dbHost = values.TORIMITOR_DB_HOST?.trim();
-  return dbHost ? { dbPassword, dbHost } : { dbPassword };
+  const result: OperatorEnv = dbHost ? { dbPassword, dbHost } : { dbPassword };
+  const readerUser = values.BOOKNOOK_READER_USER?.trim();
+  const readerPassword = values.BOOKNOOK_READER_PASSWORD?.trim();
+  if (readerUser && readerPassword) {
+    result.readerUser = readerUser;
+    result.readerPassword = readerPassword;
+  }
+  return result;
 }
 
 export function prodDbConfig(dbHost?: string) {
@@ -74,6 +88,33 @@ export function prodDbConfig(dbHost?: string) {
 
 const NOT_READ_ONLY = "prod DB connection is not read-only";
 const RECHECK_EVERY = 200;
+const READER_CHECK_FAILED = "prod DB reader check failed";
+const NO_READER_NOTE = "prod-db: no reader credentials, using admin with read-only guard";
+let noReaderNoted = false;
+
+/** Test hook: forget that the no-reader stderr note was written. */
+export function resetReaderNoteForTests(): void {
+  noReaderNoted = false;
+}
+
+async function readerIdentityOk(sql: Sql, readerUser: string): Promise<boolean> {
+  const rows = await sql`select current_user as u, has_table_privilege(current_user, 'public.works', 'insert') or has_table_privilege(current_user, 'public.works', 'update') or has_table_privilege(current_user, 'public.works', 'delete') as can_write`;
+  const row = rows[0] as Record<string, unknown> | undefined;
+  return row?.u === readerUser.split(".")[0] && row?.can_write === false;
+}
+
+function redact(error: unknown, secrets: (string | undefined)[]): unknown {
+  if (!(error instanceof Error)) return error;
+  let message = error.message;
+  let changed = false;
+  for (const secret of secrets) {
+    if (secret && message.includes(secret)) {
+      message = message.split(secret).join("***");
+      changed = true;
+    }
+  }
+  return changed ? new Error(message) : error;
+}
 
 type PostgresFactory = (options: Record<string, unknown>) => Sql;
 
@@ -234,22 +275,34 @@ function guardReadOnly(
 }
 
 export async function openProdDb(
-  { readOnly = true, statementTimeoutMs = 60000, postgresFactory, env, keepaliveMs, timers }: {
+  { readOnly = true, statementTimeoutMs = 60000, postgresFactory, env, keepaliveMs, timers, stderr }: {
     readOnly?: boolean;
     statementTimeoutMs?: number;
     postgresFactory?: PostgresFactory;
     /** Test hook: skips reading BOOKNOOK_ENV_FILE. */
-    env?: { dbPassword: string; dbHost?: string };
+    env?: OperatorEnv;
+    /** Test hook: writer for the one-line no-reader note. */
+    stderr?: (line: string) => void;
     /** Test hooks for the keepalive. */
     keepaliveMs?: number;
     timers?: Timers;
   } = {},
 ): Promise<Sql> {
-  const { dbPassword, dbHost } = env ?? loadOperatorEnv();
+  const { dbPassword, dbHost, readerUser, readerPassword } = env ?? loadOperatorEnv();
+  const useReader = readOnly && !!readerUser?.trim() && !!readerPassword?.trim();
+  if (readOnly && !useReader) {
+    if (Deno.env.get("BOOKNOOK_REQUIRE_READER") === "1") {
+      throw new Error("reader credentials required (BOOKNOOK_REQUIRE_READER=1)");
+    }
+    if (!noReaderNoted) {
+      noReaderNoted = true;
+      (stderr ?? ((line: string) => console.error(line)))(NO_READER_NOTE);
+    }
+  }
   const state: GuardState = { failed: false, latest: undefined, setSent: false };
   const options: Record<string, unknown> = {
     ...prodDbConfig(dbHost),
-    password: dbPassword,
+    ...(useReader ? { user: readerUser, password: readerPassword } : { password: dbPassword }),
     ssl: "require",
     max: 1,
     max_lifetime: 600,
@@ -281,9 +334,22 @@ export async function openProdDb(
     }
     if (!(await readOnlyIsOn(sql))) throw new Error(NOT_READ_ONLY);
     if (state.failed) throw new Error(NOT_READ_ONLY);
+    if (useReader) {
+      let ok = false;
+      try {
+        ok = await readerIdentityOk(sql, readerUser!);
+      } catch {
+        ok = false;
+      }
+      if (!ok) throw new Error(READER_CHECK_FAILED);
+    }
   } catch (error) {
-    await sql.end();
-    throw error;
+    try {
+      await sql.end();
+    } catch {
+      // original error wins
+    }
+    throw redact(error, [readerPassword, dbPassword]);
   }
 
   return guardReadOnly(sql, state, statementTimeoutMs, keepaliveMs ?? KEEPALIVE_MS, timers ?? {
