@@ -13,6 +13,7 @@ allowed_paths:
   - scripts/rematch-cached.ts
   - tests/functions/title-rules-guard.test.ts
   - tests/functions/nli-english-mismatch.test.ts
+  - tests/functions/rematch-cached.test.ts
 context:
   - contract
   - architecture.matching
@@ -64,6 +65,18 @@ No specific book may appear in code, tests or config: no real titles (English or
 - `tests/functions/nli-english-mismatch.test.ts`: update only the cases whose expected value encoded the old behaviour (non-English or subtitle-only reported as a mismatch), and list each changed case in the report.
 
 **Standing rule:** If the spec conflicts with an existing test, STOP and report. Don't change rules to make a test pass.
+
+## Planned update to existing tests (planner decision, 2026-12-01)
+
+The decided spec (operator: "a single-word dictionary proposal is applied only when NLI's original matches it exactly … otherwise it stays blocked and is reported as unresolved") intentionally changes the behaviour that two existing tests in `tests/functions/rematch-cached.test.ts` encode: "dictionary fallback proposes the author's book for the current work" and "apply links a dictionary proposal with dictionary status". Both expect a dictionary proposal when NLI returns `null`. This is a planned change, not a conflict.
+
+Update only those two tests:
+- Make their fake NLI return an original that is `exact` against the work title. The test's purpose is unchanged: the proposal and the apply path still work for a confirmed dictionary proposal.
+- If they use a real title, replace it with an invented one of the same shape.
+
+The `null` → `dictionary_unconfirmed` behaviour is covered in `title-rules-guard.test.ts`. Change nothing else in `rematch-cached.test.ts`.
+
+Also fix the new test "dictionary NLI error is a provider failure" so it accounts for the automatic end-of-run recheck (S50). The final line after the recheck must still be `provider_failure` while the NLI fake keeps failing. Do not weaken it.
 
 # Acceptance criteria
 
