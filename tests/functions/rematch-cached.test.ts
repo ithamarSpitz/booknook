@@ -234,8 +234,13 @@ Deno.test("dictionary fallback proposes the author's book for the current work",
     searchBooks: () =>
       Promise.resolve([{ id: 3191, title: "רזה", author: "סטיבן קינג" }]),
     wiktionaryGlosses: (word) =>
-      Promise.resolve(word === "רזה" ? ["thin, lean"] : []),
-  });
+      Promise.resolve(word === "רזה" ? ["glimmerroot"] : []),
+    nliOriginal: () => Promise.resolve({ title: "Glimmerroot" }),
+    resolveMatch: () =>
+      Promise.resolve({ found: null, failed: false }) as unknown as ReturnType<
+        RunDeps["resolveMatch"]
+      >,
+  }, [{ ...work(325603), original_title: "Glimmerroot" }]);
   assertEquals(await main([], h.deps), 0);
   assertEquals(JSON.parse(h.lines[0]).proposal, {
     simania_id: 3191,
@@ -267,8 +272,13 @@ Deno.test("apply links a dictionary proposal with dictionary status", async () =
     searchBooks: () =>
       Promise.resolve([{ id: 3191, title: "רזה", author: "סטיבן קינג" }]),
     wiktionaryGlosses: (word) =>
-      Promise.resolve(word === "רזה" ? ["thin"] : []),
-  });
+      Promise.resolve(word === "רזה" ? ["glimmerroot"] : []),
+    nliOriginal: () => Promise.resolve({ title: "Glimmerroot" }),
+    resolveMatch: () =>
+      Promise.resolve({ found: null, failed: false }) as unknown as ReturnType<
+        RunDeps["resolveMatch"]
+      >,
+  }, [{ ...work(325603), original_title: "Glimmerroot" }]);
   assertEquals(await main(["--apply"], h.deps), 0);
   assertEquals(h.calls.apply, ["dictionary"]);
   assertEquals(h.calls.insert, 1);
