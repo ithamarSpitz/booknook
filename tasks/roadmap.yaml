@@ -2034,3 +2034,15 @@ sprints:
         stage: 2
         depends_on:
         - S59-T1
+  S60-page-errors:
+    name: Simania page 5xx as page_error with stop rules; page cap and spacing on live fetches only, per-run memo
+    tasks:
+      S60-T1:
+        file: tasks/sprint-60-page-errors/01-page-errors.md
+        stage: 1
+        depends_on: []
+      S60-T2:
+        file: tasks/sprint-60-page-errors/02-live-page-cap.md
+        stage: 2
+        depends_on:
+        - S60-T1
