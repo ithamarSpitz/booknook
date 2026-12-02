@@ -58,13 +58,18 @@ import {
 } from "./lib/prod-db.ts";
 import {
   authorAgreesWithWork,
-  authorVariants,
   confirmCandidate,
   findCandidates,
   type RematchDeps,
   type RematchWork,
 } from "./lib/rematch.ts";
-import { sameAuthorSkeleton } from "./lib/nli-names.ts";
+import {
+  duplicateTargets,
+  duplicateSimaniaIds,
+  type DuplicateTarget,
+  type ProposalTarget,
+} from "../supabase/functions/_shared/match/duplicates.ts";
+import { matchWork } from "../supabase/functions/_shared/match/match-work.ts";
 import { pickByDictionary } from "./lib/dictionary.ts";
 import {
   pendingHosts,
@@ -87,11 +92,6 @@ import {
 } from "./lib/run-history.ts";
 import { type StatsSession, statsSession } from "./lib/provider-stats.ts";
 import { nliEnglishMismatch } from "./lib/nli-english-mismatch.ts";
-import { sameOrSubtitle } from "./lib/title-rules.ts";
-import {
-  decideMissedTranslation,
-  type EvidenceClass,
-} from "./measure-links.ts";
 import {
   createNliAuthorMemo,
   createPageProvider,
@@ -646,32 +646,6 @@ interface SavedProposal {
   work_title: string | null;
 }
 
-interface ProposalTarget {
-  simania_id: number;
-  hardcover_id: number;
-}
-
-interface DuplicateTarget {
-  simania_id: number;
-  hardcover_ids: number[];
-}
-
-function duplicateTargets(targets: ProposalTarget[]): DuplicateTarget[] {
-  const byTarget = new Map<number, Set<number>>();
-  for (const { simania_id, hardcover_id } of targets) {
-    const ids = byTarget.get(simania_id) ?? new Set<number>();
-    ids.add(hardcover_id);
-    byTarget.set(simania_id, ids);
-  }
-  return [...byTarget]
-    .map(([simania_id, ids]) => ({
-      simania_id,
-      hardcover_ids: [...ids].sort((a, b) => a - b),
-    }))
-    .filter(({ hardcover_ids }) => hardcover_ids.length >= 2)
-    .sort((a, b) => a.simania_id - b.simania_id);
-}
-
 function proposalTargetOf(lines: string[]): ProposalTarget | null {
   for (const line of lines) {
     const value = JSON.parse(line) as {
@@ -802,11 +776,12 @@ async function runFromFile(
   options: CliOptions,
 ): Promise<number> {
   const saved = parseSavedProposals(await deps.readTextFile(options.from!));
-  const duplicates = duplicateTargets(saved.map((proposal) => ({
+  const targets = saved.map((proposal) => ({
     simania_id: proposal.simania_id,
     hardcover_id: proposal.book_id,
-  })));
-  const duplicateIds = new Set(duplicates.map((group) => group.simania_id));
+  }));
+  const duplicates = duplicateTargets(targets);
+  const duplicateIds = duplicateSimaniaIds(targets);
   const ids = [
     ...new Set(
       saved.filter((p) => !duplicateIds.has(p.simania_id)).map((p) =>
@@ -1648,373 +1623,119 @@ async function mainInner(
         title: work.original_title,
       };
       const failures: ProviderFailure[] = [];
-      let evidence: EvidenceClass | null = null;
-      let proposal: Proposal | null = null;
       const rememberFailure = (provider: FailureProvider, error: unknown) => {
         failures.push(failureDetail(provider, error));
       };
       const rematchDeps = makeDeps(rememberFailure, assertLive);
-      {
-        const { candidates, authorBooks, failed: searchFailed } =
-          await findCandidates(
-            work,
-            rematchDeps,
-          );
-        let anyFailed = searchFailed;
-        let rejected = false;
-        let authorMismatch = false;
-        let linkedElsewhere = false;
-        let duplicateOf: number | null = null;
-        let dictionaryUnconfirmed = false;
-        let proposalNliLookup:
-          | ReturnType<RunDeps["nliOriginal"]>
-          | undefined;
-
-        const sameAuthors = async (a: string[], b: string[]) => {
-          const keys = new Set(b.map((name) => nameKey(name)).filter(Boolean));
-          return a.length > 0 && b.length > 0 &&
-            a.some((name) => keys.has(nameKey(name)));
-        };
-
-        const candidateEdition = async (
-          simaniaId: number,
-        ): Promise<{ edition: EditionRow; existed: boolean } | null> => {
-          let edition: EditionRow | null;
-          try {
-            edition = await deps.loadEdition(sql, simaniaId);
-          } catch (error) {
-            anyFailed = true;
-            failures.push(failureDetail("db", error));
-            return null;
-          }
-          if (edition?.work_id) {
-            linkedElsewhere = true;
-            if (duplicateOf === null) {
-              try {
-                const other = await deps.loadLinkedWork(sql, simaniaId);
-                if (
-                  other && other.hardcover_id !== work.hardcover_id &&
-                  normalize(other.original_title) ===
-                    normalize(work.original_title) &&
-                  (await sameAuthors(
-                    work.original_authors ?? [],
-                    other.original_authors ?? [],
-                  ))
-                ) {
-                  duplicateOf = other.hardcover_id;
-                }
-              } catch {
-                // The duplicate hint is optional; it never changes the outcome.
-              }
-            }
-            return null;
-          }
-          const existed = edition !== null;
-          if (!edition) {
-            try {
-              edition = toEditionRow(await deps.fetchEditionDetails(simaniaId));
-            } catch (error) {
-              anyFailed = true;
-              failures.push(failureDetail("simania", error));
-              return null;
-            }
-          }
-          return { edition, existed };
-        };
-
-        const agreementNames = async (
-          englishAuthors: string[],
-        ): Promise<string[] | null> => {
-          try {
-            return await knownHebrewNames(englishAuthors);
-          } catch (error) {
-            anyFailed = true;
-            failures.push(failureDetail("db", error));
-            return null;
-          }
-        };
-
-        for (const candidate of candidates) {
-          const loaded = await candidateEdition(candidate.simania_id);
-          if (!loaded) continue;
-          const { edition, existed } = loaded;
-          const knownNames = await agreementNames(work.original_authors ?? []);
-          if (!knownNames) continue;
-          const authorAgrees = authorAgreesWithWork(
-            edition.author ?? "",
-            work.original_authors ?? [],
-            knownNames,
-          );
-          try {
-            const result = await confirmCandidate(work, edition, authorAgrees, {
-              resolveMatch: async (e) => {
-                const resolved = await deps.resolveMatch(db, e);
-                failures.push(...(resolved.failures ?? []));
-                return resolved;
+      const pageBridgedBooks = new Set<number>();
+      const matched = await matchWork({
+        work,
+        failures,
+        search: rematchDeps,
+        findCandidates,
+        confirmCandidate,
+        loadEdition: (simaniaId) => deps.loadEdition(sql, simaniaId),
+        fetchEdition: async (simaniaId) =>
+          toEditionRow(await deps.fetchEditionDetails(simaniaId)),
+        loadLinkedWork: (simaniaId) => deps.loadLinkedWork(sql, simaniaId),
+        knownHebrewNames,
+        resolveMatch: (edition) => deps.resolveMatch(db, edition),
+        pickByDictionary,
+        wiktionaryGlosses: deps.wiktionaryGlosses,
+        nliOriginal: deps.nliOriginal,
+        pageBridgedBooks,
+        measure: {
+          hebrewNames: (name) =>
+            rematchDeps.hebrewNames({
+              ...work,
+              original_authors: [name],
+            }),
+          ...(pageShared
+            ? {
+              pageOriginal: async (id) => {
+                const answer = await pageShared.provider(id);
+                if (answer?.title) pageBridgedBooks.add(id);
+                return answer;
               },
-            });
-            if (!authorAgrees) authorMismatch = true;
-            else if (result.failed) anyFailed = true;
-            else if (!result.accepted || !result.book || !result.status) {
-              rejected = true;
-            } else {
-              proposal = {
-                work,
-                edition,
-                existed,
-                via: candidate.via,
-                status: result.status,
-                book: result.book,
-              };
-              break;
             }
-          } catch (error) {
-            anyFailed = true;
-            failures.push(failureDetail("db", error));
-          }
-        }
-
-        const reasonBeforeDictionary = anyFailed
-          ? "provider_failure"
-          : authorMismatch
-          ? "author_mismatch"
-          : rejected
-          ? "rejected"
-          : linkedElsewhere
-          ? "linked_elsewhere"
-          : "no_candidate";
-        if (
-          !proposal && !anyFailed && authorBooks.length > 0 &&
-          (reasonBeforeDictionary === "no_candidate" ||
-            reasonBeforeDictionary === "rejected" ||
-            reasonBeforeDictionary === "author_mismatch")
-        ) {
-          let picked: Awaited<ReturnType<typeof pickByDictionary>> = null;
-          try {
-            picked = await pickByDictionary(
-              work.original_title,
-              authorBooks,
-              deps.wiktionaryGlosses,
-            );
-          } catch (error) {
-            anyFailed = true;
-            failures.push(failureDetail("wiktionary", error));
-          }
-          if (picked) {
-            const loaded = await candidateEdition(picked.simania_id);
-            if (loaded) {
-              const { edition, existed } = loaded;
-              const knownNames = await agreementNames(
-                work.original_authors ?? [],
-              );
-              if (knownNames === null) {
-                // The failed database lookup is already recorded.
-              } else if (
-                !authorAgreesWithWork(
-                  edition.author ?? "",
-                  work.original_authors ?? [],
-                  knownNames,
-                )
-              ) {
-                authorMismatch = true;
-              } else {
-                proposal = {
-                  work,
-                  edition,
-                  existed,
-                  via: "dictionary",
-                  status: "dictionary",
-                  book: {
-                    id: work.hardcover_id,
-                    title: work.original_title,
-                    cached_contributors: (work.original_authors ?? []).map((
-                      name,
-                    ) => ({
-                      author: { name },
-                    })),
-                  },
-                };
-                proposalNliLookup = deps.nliOriginal(
-                  edition.title,
-                  edition.author ?? "",
-                );
-                try {
-                  const original = await proposalNliLookup;
-                  if (
-                    original === null ||
-                    sameOrSubtitle(work.original_title, original.title) ===
-                      null
-                  ) {
-                    proposal = null;
-                    dictionaryUnconfirmed = true;
-                  }
-                } catch (error) {
-                  proposal = null;
-                  anyFailed = true;
-                  failures.push(failureDetail("nli", error));
-                }
-              }
-            }
-          }
-        }
-
-        if (!proposal && !anyFailed && !linkedElsewhere) {
-          const searched: string[] = [];
-          const recordNames = (names: string[]): string[] => {
-            for (const name of names) {
-              const trimmed = String(name ?? "").trim();
-              if (trimmed && !searched.includes(trimmed)) searched.push(trimmed);
-            }
-            return names;
-          };
-          const decision = await decideMissedTranslation(
-            {
-              original_title: work.original_title,
-              original_authors: work.original_authors ?? [],
-            },
-            linkedSimaniaIds,
-            {
-              hebrewNames: (name) =>
-                rematchDeps.hebrewNames({
-                  ...work,
-                  original_authors: [name],
-                }).then(recordNames),
-              ...(pageShared ? { pageOriginal: pageShared.provider } : {}),
-              ...(nliShared
-                ? {
-                  nliAuthor: (name: string) => {
-                    nliAuthorCalls++;
-                    return nliShared(name).catch((error) => {
-                      rememberFailure("nli", error);
-                      throw error;
-                    });
-                  },
-                }
-                : {}),
-              searchBooks: rematchDeps.searchBooks,
-              nliOriginal: async (title, name) => {
-                try {
-                  return await deps.nliOriginal(title, name);
-                } catch (error) {
+            : {}),
+          ...(nliShared
+            ? {
+              nliAuthor: (name: string) => {
+                nliAuthorCalls++;
+                return nliShared(name).catch((error) => {
                   rememberFailure("nli", error);
                   throw error;
-                }
+                });
               },
-              wikidataOriginal: async (title) => {
-                try {
-                  const found = (await deps.wikidataOriginals([title])).get(
-                    title,
-                  );
-                  return found?.[0] ? { title: found[0] } : null;
-                } catch (error) {
-                  rememberFailure("wikidata", error);
-                  throw error;
-                }
-              },
-              siblingTitles: rematchDeps.siblingTitles,
-            },
-            { withBook: true },
-          );
-          if (decision.failed) anyFailed = true;
-          else evidence = decision.class;
-          if (decision.book) {
-            const loaded = await candidateEdition(decision.book.simania_id);
-            const dbNames = loaded
-              ? await agreementNames(work.original_authors ?? [])
-              : null;
-            // NLI-derived names were already sound-checked: one more known name.
-            const knownNames = dbNames && decision.nliDerived
-              ? [...dbNames, ...(decision.names ?? [])]
-              : dbNames;
-            if (loaded && knownNames) {
-              const skeletonPool = [
-                ...searched,
-                ...(decision.nliDerived ? (decision.names ?? []) : []),
-              ];
-              const authorOk = authorAgreesWithWork(
-                loaded.edition.author ?? "",
-                work.original_authors ?? [],
-                knownNames,
-              ) ||
-                authorVariants(loaded.edition.author ?? "").some((variant) =>
-                  skeletonPool.some((name) =>
-                    sameAuthorSkeleton(variant, name)
-                  )
-                );
-              if (!authorOk) {
-                authorMismatch = true;
-              } else {
-                proposal = {
-                  work,
-                  edition: loaded.edition,
-                  existed: loaded.existed,
-                  via: "author_books",
-                  status: "nli",
-                  book: {
-                    id: work.hardcover_id,
-                    title: work.original_title,
-                    cached_contributors: (work.original_authors ?? []).map((
-                      name,
-                    ) => ({ author: { name } })),
-                  },
-                };
-              }
             }
-          }
+            : {}),
+          searchBooks: rematchDeps.searchBooks,
+          nliOriginal: async (title, name) => {
+            try {
+              return await deps.nliOriginal(title, name);
+            } catch (error) {
+              rememberFailure("nli", error);
+              throw error;
+            }
+          },
+          wikidataOriginal: async (title) => {
+            try {
+              const found = (await deps.wikidataOriginals([title])).get(title);
+              return found?.[0] ? { title: found[0] } : null;
+            } catch (error) {
+              rememberFailure("wikidata", error);
+              throw error;
+            }
+          },
+          siblingTitles: rematchDeps.siblingTitles,
+        },
+      });
+      let proposal: Proposal | null = matched.proposal
+        ? {
+          work,
+          edition: matched.proposal.edition,
+          existed: matched.proposal.existed,
+          via: matched.proposal.via,
+          status: matched.proposal.status,
+          book: matched.proposal.book,
         }
-
-        if (
-          proposal &&
-          await proposalHasEnglishMismatch(
-            deps,
-            proposal.edition,
-            proposal.work.original_title,
-            proposalNliLookup,
-          )
-        ) {
-          skip("nli_english_mismatch");
-          lines.push(JSON.stringify({
-            ...base,
-            skipped: "nli_english_mismatch",
-          }));
-          proposal = null;
-        } else if (!proposal) {
-          const reason = anyFailed
-            ? "provider_failure"
-            : dictionaryUnconfirmed
-            ? "dictionary_unconfirmed"
-            : authorMismatch
-            ? "author_mismatch"
-            : rejected
-            ? "rejected"
-            : linkedElsewhere
-            ? "linked_elsewhere"
-            : "no_candidate";
-          skip(reason);
-          if (reason === "provider_failure") providerFailed = true;
-          lines.push(JSON.stringify({
-            ...base,
-            skipped: reason,
-            ...(evidence && reason !== "provider_failure" ? { evidence } : {}),
-            ...(reason === "provider_failure" ? { failures } : {}),
-            ...(reason === "linked_elsewhere" && duplicateOf !== null
-              ? { duplicate_of: duplicateOf }
-              : {}),
-          }));
-        }
-        if (proposal) {
-          proposals++;
-          lines.push(JSON.stringify({
-            ...base,
-            proposal: {
-              simania_id: proposal.edition.simania_id,
-              book_id: proposal.book.id,
-              hebrew_title: proposal.edition.title,
-              via: proposal.via,
-              status: proposal.status,
-            },
-          }));
-        }
+        : null;
+      if (matched.skipped === "nli_english_mismatch") {
+        skip(matched.skipped);
+        lines.push(JSON.stringify({
+          ...base,
+          skipped: matched.skipped,
+        }));
+        proposal = null;
+      } else if (matched.skipped) {
+        skip(matched.skipped);
+        if (matched.skipped === "provider_failure") providerFailed = true;
+        lines.push(JSON.stringify({
+          ...base,
+          skipped: matched.skipped,
+          ...(matched.evidence && matched.skipped !== "provider_failure"
+            ? { evidence: matched.evidence }
+            : {}),
+          ...(matched.skipped === "provider_failure" ? { failures } : {}),
+          ...(matched.skipped === "linked_elsewhere" &&
+              matched.duplicateOf !== null
+            ? { duplicate_of: matched.duplicateOf }
+            : {}),
+        }));
+      }
+      if (proposal) {
+        proposals++;
+        lines.push(JSON.stringify({
+          ...base,
+          proposal: {
+            simania_id: proposal.edition.simania_id,
+            book_id: proposal.book.id,
+            hebrew_title: proposal.edition.title,
+            via: proposal.via,
+            status: proposal.status,
+          },
+        }));
       }
       return {
         providerFailed,
@@ -2212,15 +1933,14 @@ async function mainInner(
       return 4;
     }
 
-    const duplicates = duplicateTargets(
-      resolvedProposals
-        .filter((proposal): proposal is Proposal => !!proposal)
-        .map((proposal) => ({
-          simania_id: proposal.edition.simania_id,
-          hardcover_id: proposal.book.id,
-        })),
-    );
-    const duplicateIds = new Set(duplicates.map((group) => group.simania_id));
+    const proposalTargetList = resolvedProposals
+      .filter((proposal): proposal is Proposal => !!proposal)
+      .map((proposal) => ({
+        simania_id: proposal.edition.simania_id,
+        hardcover_id: proposal.book.id,
+      }));
+    const duplicates = duplicateTargets(proposalTargetList);
+    const duplicateIds = duplicateSimaniaIds(proposalTargetList);
 
     if (options.apply) {
       // Phase 2 starts only after every duplicate target is known.
