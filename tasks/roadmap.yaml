@@ -2151,3 +2151,10 @@ sprints:
         file: tasks/sprint-70-relink-budget/01-relink-budget-skips.md
         stage: 1
         depends_on: []
+  S71-relink-env:
+    name: Live relink reads its DB credentials and host from BOOKNOOK_ENV_FILE (process env overrides); RELINK_MODE comes from process env only; admin user refused
+    tasks:
+      S71-T1:
+        file: tasks/sprint-71-relink-env/01-relink-env-file.md
+        stage: 1
+        depends_on: []
