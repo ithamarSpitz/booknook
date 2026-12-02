@@ -2144,3 +2144,10 @@ sprints:
         file: tasks/sprint-69-dry-premigration/01-dry-before-migration.md
         stage: 1
         depends_on: []
+  S70-relink-budget:
+    name: Relink budget from real Hardcover headers (start probe plus at most one per 100 works), skips.jsonl, and partial-run fields in the report
+    tasks:
+      S70-T1:
+        file: tasks/sprint-70-relink-budget/01-relink-budget-skips.md
+        stage: 1
+        depends_on: []
