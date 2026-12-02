@@ -1,7 +1,11 @@
 import type { Sql } from "npm:postgres@3.4.5";
 import type { ResolveStatus } from "../supabase/functions/_shared/types.ts";
-import { openProdDb } from "./lib/prod-db.ts";
-import { runDefaults as relinkDefaults } from "./relink.ts";
+import { openProdDb, readEnvFile } from "./lib/prod-db.ts";
+import {
+  type LiveCredentials,
+  resolveLiveCredentials,
+  runDefaults as relinkDefaults,
+} from "./relink.ts";
 
 const USAGE = "Usage: relink:revert --run <run_id> [--apply]";
 
@@ -21,9 +25,8 @@ type EnvReader = { get(name: string): string | undefined };
 export interface RevertDeps {
   env: EnvReader;
   openProdDb: typeof openProdDb;
-  connectLive: (
-    credentials: { user: string; password: string },
-  ) => Promise<Sql>;
+  readEnvFile: typeof readEnvFile;
+  connectLive: (credentials: LiveCredentials) => Promise<Sql>;
   loadChanges: (sql: Sql, runId: string) => Promise<LinkChange[]>;
   applyChanges: (
     sql: Sql,
@@ -106,6 +109,7 @@ export async function applyChanges(
 export const revertDefaults: RevertDeps = {
   env: Deno.env,
   openProdDb,
+  readEnvFile,
   connectLive: relinkDefaults.connectLive,
   loadChanges,
   applyChanges,
@@ -124,17 +128,10 @@ export async function main(
     deps.error(USAGE);
     return 2;
   }
-  let credentials: { user: string; password: string } | null = null;
+  let credentials: LiveCredentials | null = null;
   if (options.apply) {
-    const user = deps.env.get("RELINK_DB_USER")?.trim();
-    const password = deps.env.get("RELINK_DB_PASSWORD")?.trim();
-    if (deps.env.get("RELINK_MODE") !== "live" || !user || !password) {
-      deps.error(
-        "Applied revert requires RELINK_MODE=live, RELINK_DB_USER and RELINK_DB_PASSWORD.",
-      );
-      return 2;
-    }
-    credentials = { user, password };
+    credentials = resolveLiveCredentials(deps);
+    if (!credentials) return 2;
   }
 
   let sql: Sql | null = null;
