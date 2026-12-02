@@ -1,0 +1,657 @@
+import postgres, { type Sql } from "npm:postgres@3.4.5";
+import {
+  auditLink,
+  type Reason,
+} from "../supabase/functions/_shared/match/audit.ts";
+import { nameKey } from "../supabase/functions/_shared/authors.ts";
+import {
+  nliHebrew,
+  nliOriginal,
+  wikidataHebrew,
+  wikidataHebrewAuthors,
+  wikidataHebrewAuthorStrict,
+  wikidataOriginal,
+  wikidataOriginals,
+  wiktionaryGlosses,
+} from "../supabase/functions/_shared/bridges.ts";
+import { resolveMatch } from "../supabase/functions/_shared/catalog.ts";
+import { hardcoverHebrewEdition } from "../supabase/functions/_shared/hardcover.ts";
+import {
+  matchWork,
+  type MatchWorkDeps,
+} from "../supabase/functions/_shared/match/match-work.ts";
+import { MATCHER_VERSION } from "../supabase/functions/_shared/match/version.ts";
+import type { EditionRow } from "../supabase/functions/_shared/types.ts";
+import {
+  fetchEditionDetails,
+  searchBooks,
+} from "../supabase/functions/_shared/simania.ts";
+import { defaultHebrewHint } from "../supabase/functions/recommendations/index.ts";
+import { matchHebrewBook, simaniaIdOf } from "../public/js/simania.js";
+import { hebrewAuthorBySound } from "../supabase/functions/_shared/author-sound.ts";
+import { sqlAuthorStore } from "./lib/author-store.ts";
+import { pickByDictionary } from "./lib/dictionary.ts";
+import { hardcoverDailyRemaining } from "./lib/hardcover-budget.ts";
+import { openProdDb, prodDbConfig } from "./lib/prod-db.ts";
+import { confirmCandidate, findCandidates } from "./lib/rematch.ts";
+import {
+  createNliAuthorMemo,
+  createPageProvider,
+  DEFAULT_PAGE_CAP,
+  fetchPageOriginal,
+  PAGE_SPACING_MS,
+} from "./lib/page-provider.ts";
+import { fetchNliAuthor } from "./lib/nli-names.ts";
+import { statsSession } from "./lib/provider-stats.ts";
+import { cachedFetch, isCachedFresh, newStats } from "./lib/provider-cache.ts";
+import { cacheDir as resolveCacheDir, runsDir } from "./lib/run-dirs.ts";
+import { simaniaPageUrl } from "./lib/simania-page.ts";
+import { serviceCatalogDb } from "./recheck-links.ts";
+import {
+  brakeReason,
+  buildRelinkPlan,
+  type RelinkPlanResult,
+  type RelinkPlanRow,
+  type RelinkWork,
+  UNLINK_RULES,
+} from "./lib/relink-plan.ts";
+
+const USAGE =
+  "Usage: relink:run [--mode dry|live] [--out <dir>] [--dry-artifact <path>] [--min-hardcover <n>] [--page-cap <n>] [--limit <n>] [--incremental|--no-incremental]";
+export const EXIT_REFUSED = 2;
+export const EXIT_BUDGET = 4;
+export const EXIT_BRAKE = 9;
+
+type EnvReader = { get(name: string): string | undefined };
+
+export interface RelinkOptions {
+  mode: "dry" | "live";
+  out: string | null;
+  dryArtifact: string | null;
+  minHardcover: number;
+  pageCap: number | null;
+  limit: number | null;
+  incremental: boolean;
+}
+
+export interface Artifact {
+  rows: RelinkPlanRow[];
+  matcherVersion: number | null;
+}
+
+export interface RunDeps {
+  env: EnvReader;
+  now: () => Date;
+  runId: () => string;
+  openProdDb: typeof openProdDb;
+  connectLive: (
+    credentials: { user: string; password: string },
+  ) => Promise<Sql>;
+  loadWorks: (sql: Sql, limit: number | null) => Promise<RelinkWork[]>;
+  matchWork: typeof matchWork;
+  matchDeps?: (
+    sql: Sql,
+    work: RelinkWork,
+    options: RelinkOptions,
+  ) => Promise<Omit<MatchWorkDeps, "work">>;
+  audit: (
+    sql: Sql,
+    work: RelinkWork,
+    edition: EditionRow,
+  ) => Promise<
+    {
+      reasons: Awaited<ReturnType<typeof auditLink>>["reasons"];
+      evidence?: Record<string, unknown>;
+    }
+  >;
+  hardcoverRemaining?: () => Promise<number | null>;
+  writeArtifacts: (dir: string, result: RelinkPlanResult) => Promise<void>;
+  readArtifact: (path: string) => Promise<Artifact>;
+  applyRow: (sql: Sql, row: RelinkPlanRow, matchedAt: Date) => Promise<void>;
+  applyState: (
+    sql: Sql,
+    workId: string,
+    matcherVersion: number,
+    matchedAt: Date,
+  ) => Promise<void>;
+  unlinkRules: readonly Reason[];
+  log: (message: string) => void;
+  error: (message: string) => void;
+}
+
+function positiveInteger(raw: string | undefined): number | null {
+  if (!raw || !/^\d+$/.test(raw)) return null;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+export function parseArgs(args: string[]): RelinkOptions | null {
+  const options: RelinkOptions = {
+    mode: "dry",
+    out: null,
+    dryArtifact: null,
+    minHardcover: 1500,
+    pageCap: null,
+    limit: null,
+    incremental: true,
+  };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--mode" && (args[i + 1] === "dry" || args[i + 1] === "live")) {
+      options.mode = args[++i] as "dry" | "live";
+    } else if (arg === "--out" && args[i + 1]) options.out = args[++i];
+    else if (arg === "--dry-artifact" && args[i + 1]) {
+      options.dryArtifact = args[++i];
+    } else if (arg === "--min-hardcover") {
+      const value = positiveInteger(args[++i]);
+      if (value === null) return null;
+      options.minHardcover = value;
+    } else if (arg === "--page-cap") {
+      const value = positiveInteger(args[++i]);
+      if (value === null) return null;
+      options.pageCap = value;
+    } else if (arg === "--limit") {
+      const value = positiveInteger(args[++i]);
+      if (value === null) return null;
+      options.limit = value;
+    } else if (arg === "--incremental") options.incremental = true;
+    else if (arg === "--no-incremental") options.incremental = false;
+    else return null;
+  }
+  if (options.mode === "live" && options.dryArtifact === null) return null;
+  return options;
+}
+
+export async function loadWorks(
+  sql: Sql,
+  limit: number | null,
+): Promise<RelinkWork[]> {
+  const works = await sql<Array<Omit<RelinkWork, "editions" | "match_state">>>`
+    select w.id, w.hardcover_id, w.original_title, w.original_authors
+    from public.works as w
+    where w.hardcover_id is not null
+    order by w.id
+    limit ${limit}
+  `;
+  const editions = await sql<EditionRow[]>`
+    select e.* from public.editions as e
+    where e.simania_id > 0
+    order by e.simania_id
+  `;
+  const states = await sql<
+    Array<{ work_id: string; matcher_version: number; matched_at: string }>
+  >`
+    select work_id, matcher_version, matched_at from public.work_match_state
+  `;
+  const byWork = new Map<string, EditionRow[]>();
+  for (const edition of editions) {
+    if (edition.work_id === null) continue;
+    const list = byWork.get(edition.work_id) ?? [];
+    list.push(edition);
+    byWork.set(edition.work_id, list);
+  }
+  const byState = new Map(states.map((state) => [state.work_id, state]));
+  const loaded = works.map((work) => ({
+    ...work,
+    editions: byWork.get(work.id) ?? [],
+    match_state: byState.get(work.id) ?? null,
+  }));
+  Object.defineProperty(loaded, "currentLinks", {
+    value: editions.filter((edition) => edition.work_id !== null).length,
+    enumerable: false,
+  });
+  return loaded;
+}
+
+function toEditionRow(raw: Record<string, unknown>): EditionRow {
+  const numberOrNull = (value: unknown) => {
+    const number = Number(value);
+    return value === null || value === undefined || !Number.isFinite(number)
+      ? null
+      : number;
+  };
+  return {
+    simania_id: Number(raw.simania_id ?? raw.id),
+    work_id: null,
+    resolve_status: "pending",
+    resolved_at: null,
+    title: String(raw.title ?? ""),
+    author: raw.author == null ? null : String(raw.author),
+    translator: raw.translator == null ? null : String(raw.translator),
+    publisher: raw.publisher == null ? null : String(raw.publisher),
+    series: raw.series == null ? null : String(raw.series),
+    category: raw.category == null ? null : String(raw.category),
+    year: numberOrNull(raw.year),
+    pages: numberOrNull(raw.pages),
+    description: raw.description == null ? null : String(raw.description),
+    cover_url: raw.cover_url == null ? null : String(raw.cover_url),
+    simania_rating: numberOrNull(raw.simania_rating),
+    simania_rating_count: numberOrNull(raw.simania_rating_count),
+    details_at: raw.details_at == null ? null : String(raw.details_at),
+  };
+}
+
+interface DefaultMatchSession {
+  page: ReturnType<typeof createPageProvider>;
+  nliAuthor: ReturnType<typeof createNliAuthorMemo>;
+}
+
+async function defaultMatchDeps(
+  sql: Sql,
+  work: RelinkWork,
+  session: DefaultMatchSession,
+): Promise<Omit<MatchWorkDeps, "work">> {
+  const linkedRows = await sql<{ simania_id: number }[]>`
+    select simania_id from public.editions where simania_id > 0 and work_id is not null
+  `;
+  const linkedSimaniaIds = new Set(
+    linkedRows.map((row) => Number(row.simania_id)),
+  );
+  const store = sqlAuthorStore(sql);
+  const hebrewNames = async (target: RelinkWork): Promise<string[]> => {
+    const author = target.original_authors?.[0]?.trim() ?? "";
+    if (!author) return [];
+    const names = new Set<string>();
+    const stored = await store.find("en", nameKey(author));
+    for (const row of stored?.names ?? []) {
+      if (row.lang === "he") names.add(row.name);
+    }
+    const strict = await wikidataHebrewAuthorStrict(author);
+    if (strict) names.add(strict);
+    for (
+      const name of (await wikidataHebrewAuthors([author])).get(author) ?? []
+    ) names.add(name);
+    if (names.size === 0) {
+      const sound = await hebrewAuthorBySound(author, searchBooks);
+      if (sound) names.add(sound);
+    }
+    return [...names];
+  };
+  const originals = async (
+    title: string,
+    author: string,
+  ): Promise<string[]> => {
+    const found = new Set((await wikidataOriginals([title])).get(title) ?? []);
+    const nli = await nliOriginal(title, author);
+    if (nli?.title) found.add(nli.title);
+    return [...found];
+  };
+  const search = {
+    hebrewHint: (target: RelinkWork) =>
+      defaultHebrewHint({
+        id: target.hardcover_id,
+        title: target.original_title,
+        cached_contributors: (target.original_authors ?? []).map((name) => ({
+          author: { name },
+        })),
+      }, { wikidataHebrew, nliHebrew, hardcoverHebrewEdition }),
+    matchHebrewBook: async (title: string, author: string) =>
+      simaniaIdOf(await matchHebrewBook(title, author)) ?? null,
+    hebrewNames,
+    searchBooks,
+    originals,
+    linkedSimaniaIds,
+    siblingTitles: async (author: string, title: string) => {
+      const rows = await sql<{ original_title: string }[]>`
+        select original_title from public.works
+        where ${author} = any(original_authors) and original_title <> ${title}
+        order by original_title limit 200
+      `;
+      return rows.map((row) => row.original_title);
+    },
+  };
+  const pageBridgedBooks = new Set<number>();
+  return {
+    failures: [],
+    search,
+    findCandidates,
+    confirmCandidate,
+    loadEdition: async (simaniaId) => {
+      const rows = await sql<
+        EditionRow[]
+      >`select * from public.editions where simania_id = ${simaniaId}`;
+      return rows[0] ?? null;
+    },
+    fetchEdition: async (simaniaId) =>
+      toEditionRow(await fetchEditionDetails(simaniaId)),
+    loadLinkedWork: async (simaniaId) => {
+      const rows = await sql<
+        Array<
+          {
+            hardcover_id: number;
+            original_title: string;
+            original_authors: string[] | null;
+          }
+        >
+      >`
+        select w.hardcover_id, w.original_title, w.original_authors
+        from public.editions e join public.works w on w.id = e.work_id
+        where e.simania_id = ${simaniaId}
+      `;
+      return rows[0] ?? null;
+    },
+    knownHebrewNames: async (authors) => {
+      const names: string[] = [];
+      for (const author of authors) {
+        const found = await store.find("en", nameKey(author));
+        for (const row of found?.names ?? []) {
+          if (row.lang === "he" && !names.includes(row.name)) {
+            names.push(row.name);
+          }
+        }
+      }
+      return names;
+    },
+    resolveMatch: (edition) => resolveMatch(serviceCatalogDb(sql), edition),
+    pickByDictionary,
+    wiktionaryGlosses,
+    nliOriginal,
+    pageBridgedBooks,
+    measure: {
+      searchBooks,
+      nliOriginal,
+      wikidataOriginal,
+      pageOriginal: async (id) => {
+        const answer = await session.page.provider(id);
+        if (answer?.title) pageBridgedBooks.add(id);
+        return answer;
+      },
+      nliAuthor: session.nliAuthor,
+      siblingTitles: search.siblingTitles,
+      hebrewNames: async (name) =>
+        hebrewNames({ ...work, original_authors: [name] }),
+    },
+  };
+}
+
+async function connectLive(
+  credentials: { user: string; password: string },
+): Promise<Sql> {
+  return postgres({
+    ...prodDbConfig(Deno.env.get("TORIMITOR_DB_HOST")?.trim()),
+    user: credentials.user,
+    password: credentials.password,
+    ssl: "require",
+    max: 1,
+    connect_timeout: 15,
+  });
+}
+
+export function artifactFiles(
+  result: RelinkPlanResult,
+): { "plan.jsonl": string; "report.json": string } {
+  const jsonl = result.rows.map((row) => JSON.stringify(row)).join("\n");
+  return {
+    "plan.jsonl": jsonl ? `${jsonl}\n` : "",
+    "report.json": `${JSON.stringify(result.report, null, 2)}\n`,
+  };
+}
+
+async function writeArtifacts(
+  dir: string,
+  result: RelinkPlanResult,
+): Promise<void> {
+  await Deno.mkdir(dir, { recursive: true });
+  const files = artifactFiles(result);
+  await Deno.writeTextFile(`${dir}/plan.jsonl`, files["plan.jsonl"]);
+  await Deno.writeTextFile(`${dir}/report.json`, files["report.json"]);
+}
+
+async function readArtifact(path: string): Promise<Artifact> {
+  const text = await Deno.readTextFile(path);
+  const rows = text.split(/\r?\n/).filter(Boolean).map((line) =>
+    JSON.parse(line) as RelinkPlanRow
+  );
+  let matcherVersion = rows[0]?.matcher_version ?? null;
+  if (matcherVersion === null) {
+    const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+    const reportPath = `${slash < 0 ? "." : path.slice(0, slash)}/report.json`;
+    try {
+      const report = JSON.parse(await Deno.readTextFile(reportPath)) as {
+        matcher_version?: unknown;
+      };
+      if (Number.isInteger(report.matcher_version)) {
+        matcherVersion = Number(report.matcher_version);
+      }
+    } catch {
+      // The brake below rejects an artifact whose version cannot be established.
+    }
+  }
+  return { rows, matcherVersion };
+}
+
+export async function applyRow(
+  sql: Sql,
+  row: RelinkPlanRow,
+  matchedAt: Date,
+): Promise<void> {
+  await sql.begin(async (tx) => {
+    const updated = await tx`
+      update public.editions set work_id = ${row.work_id_after},
+        resolve_status = ${row.status_after}, resolved_at = ${matchedAt}
+      where simania_id = ${row.simania_id}
+        and work_id is not distinct from ${row.work_id_before}
+        and resolve_status = ${row.status_before}
+    `;
+    if (updated.count !== 1) {
+      throw new Error(`stale relink row for edition ${row.simania_id}`);
+    }
+    await tx`
+      insert into public.link_changes (
+        simania_id, work_id_before, work_id_after, status_before, status_after,
+        action, rule, route, evidence, matcher_version, run_id
+      ) values (
+        ${row.simania_id}, ${row.work_id_before}, ${row.work_id_after},
+        ${row.status_before}, ${row.status_after}, ${row.action}, ${row.rule},
+        ${row.route}, ${
+      tx.json(row.evidence as never)
+    }, ${row.matcher_version}, ${row.run_id}
+      )
+    `;
+    const stateWork = row.work_id_after ?? row.work_id_before;
+    if (stateWork) {
+      await tx`
+      insert into public.work_match_state (work_id, matcher_version, matched_at)
+      values (${stateWork}, ${row.matcher_version}, ${matchedAt})
+      on conflict (work_id) do update set
+        matcher_version = excluded.matcher_version, matched_at = excluded.matched_at
+    `;
+    }
+  });
+}
+
+export async function applyState(
+  sql: Sql,
+  workId: string,
+  matcherVersion: number,
+  matchedAt: Date,
+): Promise<void> {
+  await sql.begin(async (tx) => {
+    await tx`
+      insert into public.work_match_state (work_id, matcher_version, matched_at)
+      values (${workId}, ${matcherVersion}, ${matchedAt})
+      on conflict (work_id) do update set
+        matcher_version = excluded.matcher_version, matched_at = excluded.matched_at
+    `;
+  });
+}
+
+export const runDefaults: RunDeps = {
+  env: Deno.env,
+  now: () => new Date(),
+  runId: () => crypto.randomUUID(),
+  openProdDb,
+  connectLive,
+  loadWorks,
+  matchWork,
+  audit: async (sql, work, edition) => {
+    const store = sqlAuthorStore(sql);
+    const storeNames: Record<string, string[]> = {};
+    for (const author of work.original_authors ?? []) {
+      const found = await store.find("en", nameKey(author));
+      storeNames[author] = (found?.names ?? []).filter((row) =>
+        row.lang === "he"
+      ).map((row) => row.name);
+    }
+    const first = work.original_authors?.[0]?.trim() ?? "";
+    const siblings = first && /\s(?:and|&|\+)\s/i.test(work.original_title)
+      ? await sql<{ original_title: string }[]>`
+        select original_title from public.works
+        where ${first} = any(original_authors) and original_title <> ${work.original_title}
+        order by original_title limit 200
+      `
+      : [];
+    const nli = await nliOriginal(edition.title, edition.author ?? "");
+    const wd = await wikidataOriginal(edition.title);
+    const result = auditLink({
+      work: {
+        original_title: work.original_title,
+        original_authors: work.original_authors ?? [],
+      },
+      edition,
+      nli,
+      wd,
+      storeNames,
+      siblingTitles: siblings.map((row) => row.original_title),
+    });
+    return {
+      reasons: result.reasons,
+      evidence: {
+        heading: result.heading,
+        heading_source: result.heading_source,
+      },
+    };
+  },
+  hardcoverRemaining: () => hardcoverDailyRemaining(),
+  writeArtifacts,
+  readArtifact,
+  applyRow,
+  applyState,
+  unlinkRules: UNLINK_RULES,
+  log: console.log,
+  error: console.error,
+};
+
+export async function main(
+  args: string[] = Deno.args,
+  overrides: Partial<RunDeps> = {},
+): Promise<number> {
+  const options = parseArgs(args);
+  const deps = { ...runDefaults, ...overrides };
+  if (!options) {
+    deps.error(USAGE);
+    return EXIT_REFUSED;
+  }
+  let credentials: { user: string; password: string } | null = null;
+  if (options.mode === "live") {
+    const user = deps.env.get("RELINK_DB_USER")?.trim();
+    const password = deps.env.get("RELINK_DB_PASSWORD")?.trim();
+    if (deps.env.get("RELINK_MODE") !== "live" || !user || !password) {
+      deps.error(
+        "Live relink requires RELINK_MODE=live, RELINK_DB_USER and RELINK_DB_PASSWORD.",
+      );
+      return EXIT_REFUSED;
+    }
+    credentials = { user, password };
+  }
+
+  const now = deps.now();
+  const runId = deps.runId();
+  const out = options.out ?? `${runsDir([], deps.env)}/relink/${runId}`;
+  let sql: Sql | null = null;
+  const originalFetch = globalThis.fetch;
+  const providerSession = statsSession();
+  const providerCacheDir = resolveCacheDir([], deps.env);
+  const cacheStats = newStats();
+  globalThis.fetch = providerSession.wrap(
+    originalFetch,
+    providerCacheDir
+      ? (inner) =>
+        cachedFetch(inner, { dir: providerCacheDir, stats: cacheStats })
+      : undefined,
+  );
+  try {
+    sql = options.mode === "dry"
+      ? await deps.openProdDb({ readOnly: true })
+      : await deps.connectLive(credentials!);
+    const works = await deps.loadWorks(sql, options.limit);
+    const defaultSession: DefaultMatchSession = {
+      page: createPageProvider({
+        rawPage: fetchPageOriginal,
+        pageCached: providerCacheDir
+          ? (id) => isCachedFresh(simaniaPageUrl(id), { dir: providerCacheDir })
+          : () => Promise.resolve(false),
+        pageCap: options.pageCap ?? DEFAULT_PAGE_CAP,
+        spacingMs: PAGE_SPACING_MS,
+        warn: deps.error,
+      }),
+      nliAuthor: createNliAuthorMemo(fetchNliAuthor),
+    };
+    const result = await buildRelinkPlan(works, {
+      matcherVersion: MATCHER_VERSION,
+      runId,
+      now,
+      incremental: options.incremental,
+      unlinkRules: deps.unlinkRules,
+      minHardcover: options.minHardcover,
+      currentLinks:
+        (works as RelinkWork[] & { currentLinks?: number }).currentLinks,
+      hardcoverRemaining: deps.hardcoverRemaining,
+      match: async (work) => {
+        const assembled = deps.matchDeps
+          ? await deps.matchDeps(sql!, work, options)
+          : await defaultMatchDeps(sql!, work, defaultSession);
+        return await deps.matchWork({ work, ...assembled });
+      },
+      audit: (work, edition) => deps.audit(sql!, work, edition),
+      providerStats: () => ({
+        providers: providerSession.stats,
+        cache: cacheStats,
+        page: defaultSession.page.stats(),
+      }),
+    });
+    await deps.writeArtifacts(out, result);
+    if (result.stopped !== null) return result.stopped;
+    if (options.mode === "dry") return 0;
+
+    const dry = await deps.readArtifact(options.dryArtifact!);
+    const reason = dry.matcherVersion === MATCHER_VERSION
+      ? brakeReason(
+        result.rows,
+        dry.rows,
+        MATCHER_VERSION,
+        result.report.current_links,
+      )
+      : "matcher_version";
+    if (reason) {
+      deps.error(JSON.stringify({ brake: reason }));
+      return EXIT_BRAKE;
+    }
+    const stateWritten = new Set<string>();
+    for (const row of result.rows) {
+      await deps.applyRow(sql, row, now);
+      const workId = row.work_id_after ?? row.work_id_before;
+      if (workId) stateWritten.add(workId);
+    }
+    for (const workId of result.processed_work_ids) {
+      if (!stateWritten.has(workId)) {
+        await deps.applyState(sql, workId, MATCHER_VERSION, now);
+      }
+    }
+    return 0;
+  } catch (error) {
+    deps.error(error instanceof Error ? error.message : String(error));
+    const exitCode = (error as { exitCode?: unknown })?.exitCode;
+    if (exitCode === 6 || exitCode === 7 || exitCode === 8) return exitCode;
+    const name = (error as { name?: unknown })?.name;
+    if (name === "PageBlockedError") return 6;
+    if (name === "PageCapError") return 7;
+    if (name === "PageErrorsError") return 8;
+    return 1;
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (sql) await sql.end().catch(() => undefined);
+  }
+}
+
+if (import.meta.main) Deno.exit(await main());

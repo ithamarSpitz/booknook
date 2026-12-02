@@ -30,6 +30,8 @@
     "bench:rematch": "deno run --allow-net --allow-env --allow-read --allow-write --allow-sys scripts/bench-rematch.ts",
     "check:run-health": "deno run --allow-read scripts/check-run-health.ts",
     "measure:links": "deno run --allow-net --allow-env --allow-read --allow-write --allow-sys scripts/measure-links.ts",
+    "relink:run": "deno run --allow-net --allow-env --allow-read --allow-write --allow-sys scripts/relink.ts",
+    "relink:revert": "deno run --allow-net --allow-env --allow-read --allow-write --allow-sys scripts/relink-revert.ts",
     "unlink:fallback": "deno run --allow-net --allow-env --allow-read --allow-sys scripts/unlink-fallback.ts",
     "verify:repair": "deno run --allow-net --allow-env --allow-read --allow-write --allow-sys scripts/verify-repair.ts",
     "refresh:all": "deno run --allow-net --allow-env --allow-read --allow-write --allow-run --allow-sys scripts/refresh-all.ts"
