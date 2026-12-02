@@ -2172,3 +2172,10 @@ sprints:
         file: tasks/sprint-73-revert-resolved-at/01-revert-resolved-at.md
         stage: 1
         depends_on: []
+  S74-relink-new-editions:
+    name: Relink inserts new Simania editions (relink_job INSERT on editions with work_id null; never DELETE); revert leaves an unlinked orphan
+    tasks:
+      S74-T1:
+        file: tasks/sprint-74-relink-new-editions/01-relink-new-editions.md
+        stage: 1
+        depends_on: []
