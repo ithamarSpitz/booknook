@@ -2165,3 +2165,10 @@ sprints:
         file: tasks/sprint-72-revert-env/01-revert-env-file.md
         stage: 1
         depends_on: []
+  S73-revert-resolved-at:
+    name: Relink records resolved_at_before in link_changes evidence; revert restores resolved_at exactly
+    tasks:
+      S73-T1:
+        file: tasks/sprint-73-revert-resolved-at/01-revert-resolved-at.md
+        stage: 1
+        depends_on: []
