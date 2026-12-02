@@ -453,6 +453,8 @@ Computed in the same `recommendations` run, after the ordinary cards, and stored
 
 **Reading them (browser).** The library screen loads the caller's `genre_recommendations` once when the screen mounts (with each row's work and edition fields) and renders them below the reader's own shelves. Each shelf carries its `genre_key`. After the stored shelves, every pinned genre (from `genre_preferences`) that has no stored rows gets an empty shelf under its `label`. It never re-renders them while mounted: no spinner, no live replacement (except the in-place tile update in "Localizing them" below). New rows written by a background regeneration appear on the next mount or page load. A genre shelf's book opens the book card (Simania edition by `simania_id`; English-only by `book-details` with `simania_id = -hardcover_id`), and the card offers adding it to one of the reader's shelves (`add-book` with `simania_id`, or `hardcover_id` for English-only). The card shows the same reason line as a recommendation card (`buildReasonLine(because_titles, [])`).
 
+**Stale stored editions (S68).** Stored `recommendations` and `genre_recommendations` rows keep the `simania_id` from generation time; the readers do not write, delete or refresh them. At read time the browser loads each joined edition's current `work_id` and shows the Hebrew edition only while it still matches the row's `work_id`. Otherwise the mapped card is the same English-only shape as a stored row with `simania_id === null` (`english_only: true`, `simania_id` null, work display fields; open/add/localize use that shape) until the next regeneration.
+
 **Genre shelves skip shelved works (S31).** When the browser loads genre shelves, it drops rows whose `work_id` is the `work_id` of any edition on the reader's shelves. Live case: a shelved edition was linked to its work after the genre rows were stored, and the same work then showed on a genre shelf. If that read fails, all rows are kept.
 
 **Removing a recommended book (browser, S15).** A book card opened from the Recommendations page or from a genre shelf shows two buttons instead of "לא מעניין אותי": **"הסר"** (`dismiss_work` with `hide`) and **"לא הסגנון שלי"** (`not_my_type`). Both are also shown for English-only cards. While the call runs, both are disabled. On success the card closes, a toast says "הספר הוסר" or "הספר הוסר, ונמליץ פחות על ספרים דומים", and the book leaves the list or shelf at once (the genre shelf drops its tile in place, as after an add; the Recommendations page drops the item). On failure both buttons re-enable and a toast shows the error. Books on the reader's own shelves keep a single remove button, which reads "הסר" since S16 (see "Book card layout (S16)").
@@ -1001,7 +1003,7 @@ No external-site URL is included.
 
 ### `GenreShelf` and `GenreBook`
 
-`GenreShelf` is `{ genre_key, genre, pinned, books }` ordered by `shelf_position` (`pinned` is true when the caller's `genre_preferences` pins that key; an empty pinned shelf from "Reading them" has `books: []`); `books` ordered by `position`. `GenreBook`: `work_id`; `hardcover_id` = `works.hardcover_id`; `simania_id`; `title` = edition title, else `works.original_title`; `author` = edition author, else `works.original_authors` joined with `, ` (null if empty); `cover_url` = edition cover, else `works.hardcover_cover_url`; `english_only` = `simania_id === null`; `because` = `genre_recommendations.because`; `because_titles` = the exact edition title for each `because` ID, same order, unknown IDs skipped (the same lookup as `RecommendationCard.because_titles`).
+`GenreShelf` is `{ genre_key, genre, pinned, books }` ordered by `shelf_position` (`pinned` is true when the caller's `genre_preferences` pins that key; an empty pinned shelf from "Reading them" has `books: []`); `books` ordered by `position`. `GenreBook`: `work_id`; `hardcover_id` = `works.hardcover_id`; `simania_id` = stored `genre_recommendations.simania_id`, except null when the joined edition has a `work_id` key whose value differs from the row's `work_id` (stale snapshot after relink; the stored row is unchanged); `title` = edition title, else `works.original_title`; `author` = edition author, else `works.original_authors` joined with `, ` (null if empty); `cover_url` = edition cover, else `works.hardcover_cover_url`; `english_only` = `simania_id === null`; when the pairing is stale, title, author and cover use the work fields as for English-only; when the edition object has no `work_id` key the row renders as before; `because` = `genre_recommendations.because`; `because_titles` = the exact edition title for each `because` ID, same order, unknown IDs skipped (the same lookup as `RecommendationCard.because_titles`).
 
 ### `RecommendationCard`
 
@@ -1009,7 +1011,7 @@ No external-site URL is included.
 |---|---|---|
 | `work_id` | `string` | `recommendations.work_id` |
 | `hardcover_id` | `number` | `works.hardcover_id` |
-| `simania_id` | `number \| null` | `recommendations.simania_id` |
+| `simania_id` | `number \| null` | `recommendations.simania_id`, except null when the joined edition has a `work_id` key whose value differs from the row's `work_id` (stale snapshot after relink; the stored row is unchanged) |
 | `title` | `string` | edition title; English-only `works.original_title` |
 | `author` | `string \| null` | edition author; English-only authors joined with `, `, null if empty |
 | `cover_url` | `string \| null` | edition cover; English-only `works.hardcover_cover_url` |
@@ -1019,7 +1021,7 @@ No external-site URL is included.
 | `shared_tags` | `string[]` | `recommendations.shared_tags` |
 | `dismissed` | `boolean` | `recommendations.dismissed` |
 | `generated_at` | `string` | `recommendations.generated_at` |
-| `english_only` | `boolean` | `simania_id === null` |
+| `english_only` | `boolean` | `simania_id === null` (including after a stale pairing is mapped to null) |
 | `can_add` | `boolean` | always `true`: a card with `simania_id` is added with that edition; an English-only card is added as its English edition with `add-book { hardcover_id }` |
 | `hebrew_hint` | `HebrewHint \| null` | English-only cards only: the bridge's Hebrew title for the browser's Simania match; not stored |
 | `hebrew_author` | `string \| null` | English-only cards only: the author's Hebrew name for the browser's Simania author search; not stored |

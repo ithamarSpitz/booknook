@@ -20,6 +20,7 @@ import {
 } from "./hebrew-fallback.js";
 import { nameSoundScore } from "./names.js";
 import { notifyRecsInputsChanged, notifyShelvesChanged } from "./events.js";
+import { isStaleStoredEditionPairing } from "./data.js";
 
 const ENGLISH_BOX_RE = /\b(?:Trilogy|Collection|Box Set|Boxed Set|Omnibus)\b/i;
 
@@ -140,7 +141,12 @@ export function mapStoredRecommendationRow(row, titleBySimaniaId) {
   const edition = Array.isArray(rawEdition) ? (rawEdition[0] ?? null) : rawEdition;
   const rawWork = row.works ?? row.work ?? null;
   const work = Array.isArray(rawWork) ? (rawWork[0] ?? null) : rawWork;
-  const simaniaId = row.simania_id != null ? Number(row.simania_id) : null;
+  const storedSimaniaId = row.simania_id != null ? Number(row.simania_id) : null;
+  const stale =
+    edition && typeof edition === "object"
+      ? isStaleStoredEditionPairing(row.work_id, storedSimaniaId, edition)
+      : false;
+  const simaniaId = stale ? null : storedSimaniaId;
   const englishOnly = simaniaId == null;
   const because = Array.isArray(row.because) ? row.because.map((id) => Number(id)) : [];
   const becauseTitles = because.map((id) => titleBySimaniaId.get(id) ?? "").filter(Boolean);
@@ -584,7 +590,7 @@ export async function loadStoredRecommendations(client) {
     .select(
       `work_id, simania_id, score, because, shared_tags, dismissed, generated_at,
       editions (
-        title, author, cover_url
+        title, author, cover_url, work_id
       ),
       works (
         hardcover_id, original_title, original_authors, hardcover_cover_url

@@ -42,6 +42,20 @@ function firstRelatedRow(relation) {
 }
 
 /**
+ * Stored recommendation/genre rows keep a generation-time simania_id; after relink
+ * the joined edition may belong to another work. Unknown pairing (no work_id key) is not stale.
+ * @param {unknown} rowWorkId
+ * @param {unknown} simaniaId
+ * @param {Record<string, unknown>} edition
+ */
+export function isStaleStoredEditionPairing(rowWorkId, simaniaId, edition) {
+  if (simaniaId == null) return false;
+  if (!edition || typeof edition !== "object") return false;
+  if (!Object.prototype.hasOwnProperty.call(edition, "work_id")) return false;
+  return edition.work_id != rowWorkId;
+}
+
+/**
  * @param {Array<Record<string, any>>} rows
  * @param {Map<number, string>} [titleBySimaniaId]
  * @returns {import('./contract.js').GenreShelf[]}
@@ -69,14 +83,29 @@ export function mapGenreRows(rows, titleBySimaniaId = new Map(), preferences = [
       ? work.original_authors.join(", ") || null
       : null;
     const because = Array.isArray(row.because) ? row.because.map((id) => Number(id)) : [];
+    const stale = isStaleStoredEditionPairing(row.work_id, row.simania_id, edition);
+    const simaniaId = stale ? null : row.simania_id;
+    const englishOnly = simaniaId === null;
+    let title;
+    let author;
+    let cover_url;
+    if (stale) {
+      title = work.original_title ?? "";
+      author = originalAuthors;
+      cover_url = work.hardcover_cover_url ?? null;
+    } else {
+      title = edition.title ?? work.original_title;
+      author = edition.author ?? originalAuthors;
+      cover_url = edition.cover_url ?? work.hardcover_cover_url ?? null;
+    }
     shelf.books.push({
       work_id: row.work_id,
       hardcover_id: work.hardcover_id,
-      simania_id: row.simania_id,
-      title: edition.title ?? work.original_title,
-      author: edition.author ?? originalAuthors,
-      cover_url: edition.cover_url ?? work.hardcover_cover_url ?? null,
-      english_only: row.simania_id === null,
+      simania_id: simaniaId,
+      title,
+      author,
+      cover_url,
+      english_only: englishOnly,
       because,
       because_titles: because.map((id) => titleBySimaniaId.get(id)).filter(Boolean),
     });
@@ -338,7 +367,7 @@ export async function loadGenreShelves(client) {
     .select(
       `work_id, simania_id, genre_key, genre, shelf_position, position, because,
       works (hardcover_id, original_title, original_authors, hardcover_cover_url),
-      editions (title, author, cover_url)`,
+      editions (title, author, cover_url, work_id)`,
     )
     .order("shelf_position")
     .order("position");
