@@ -895,7 +895,9 @@ Measured on 2026-11-26 (local DB copy, `rematch:cached --concurrency 4 --cache-d
 - It exits 1 unless `network_clean_in_run1` is 0, `differing` is empty, `compared > 0`, both runs exit 0, and both runs give identical lines for every work whose result is not a timing class.
 - It never accepts `--apply` or `--from`.
 
-**Title rules (S55).** `scripts/lib/title-rules.ts` is one pure, deterministic module (no I/O) that decides whether an English work title and a candidate original title name the same single work. Shared fixtures: `tests/functions/fixtures/title-rules-cases.ts`.
+**Shared matcher (A1).** Production and operator scripts share one matcher implementation under `supabase/functions/_shared/match/` (title rules, NLI names and skeleton, Simania page bridge, author agreement, link audit classifier, missed-translation decision). Scripts keep thin re-exports at their historical paths (`scripts/lib/title-rules.ts`, `nli-names.ts`, `simania-page.ts`, `page-provider.ts`, `rematch.ts`, `link-audit.ts`, and the exports in `scripts/measure-links.ts`) so existing imports stay stable. `MATCHER_VERSION` in `supabase/functions/_shared/match/version.ts` is bumped when a rule sprint changes matcher behaviour. Nothing else under `supabase/functions/_shared/` imports `match/` until A2.
+
+**Title rules (S55).** The canonical module is `supabase/functions/_shared/match/title-rules.ts` (re-exported from `scripts/lib/title-rules.ts`). It is pure, deterministic (no I/O) and decides whether an English work title and a candidate original title name the same single work. Shared fixtures: `tests/functions/fixtures/title-rules-cases.ts`.
 
 ```ts
 type TitleVerdict = "agree" | "differ" | "unknown";

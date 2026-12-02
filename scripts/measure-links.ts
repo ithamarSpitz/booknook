@@ -18,7 +18,7 @@ import {
   sameAuthor,
 } from "../supabase/functions/_shared/author-sound.ts";
 import { normalize, similarity } from "../supabase/functions/_shared/utils.ts";
-import { authorAgreesWithWork, titleMatches } from "./lib/rematch.ts";
+import { authorAgreesWithWork } from "./lib/rematch.ts";
 import { pickUnknownAuthors, resolveHebrewNames } from "./lib/hebrew-names.ts";
 import { sqlAuthorStore } from "./lib/author-store.ts";
 import {
@@ -58,12 +58,21 @@ export {
   PageErrorsError,
   PageServerError,
 } from "./lib/page-provider.ts";
-import { type TitleContext, titleVerdict } from "./lib/title-rules.ts";
+import { titleVerdict } from "./lib/title-rules.ts";
+import { fetchNliAuthor } from "./lib/nli-names.ts";
 import {
-  fetchNliAuthor,
-  nameGuardOk,
-  sameAuthorSkeleton,
-} from "./lib/nli-names.ts";
+  decideMissedTranslation,
+  type EvidenceClass,
+  type MeasureProviders,
+  type WorkDecision,
+} from "../supabase/functions/_shared/match/decide.ts";
+
+export {
+  decideMissedTranslation,
+  type EvidenceClass,
+  type MeasureProviders,
+  type WorkDecision,
+} from "../supabase/functions/_shared/match/decide.ts";
 
 export interface InUseWork {
   id: string;
@@ -82,57 +91,6 @@ export const EXIT_PAGE_ERRORS = 5;
  * 708 known-translated authors. Re-measure whenever the gate reruns.
  */
 export const NO_HEBREW_EDITIONS_FALSE_NONE = 0.0276;
-export interface MeasureProviders {
-  /** Third bridge: the original title shown on the Simania book page. */
-  pageOriginal?: (simaniaId: number) => Promise<{ title: string } | null>;
-  hebrewAuthor?: (englishName: string) => Promise<string | null>;
-  /** All Hebrew names of an English author; takes precedence over `hebrewAuthor`. */
-  hebrewNames?: (englishName: string) => Promise<string[]>;
-  /** NLI Hebrew records and derived Hebrew author-name variants. */
-  nliAuthor?: (
-    englishName: string,
-  ) => Promise<{ records: number; names: string[] }>;
-  searchBooks: (
-    query: string,
-    limit: number,
-    offset: number,
-  ) => Promise<SimaniaBook[]>;
-  nliOriginal: (
-    hebrewTitle: string,
-    hebrewAuthor: string,
-  ) => Promise<{ title: string } | null>;
-  wikidataOriginal: (
-    hebrewTitle: string,
-  ) => Promise<{ title: string } | null>;
-  siblingTitles?: (
-    englishAuthor: string,
-    workTitle: string,
-  ) => Promise<string[]>;
-}
-
-export type EvidenceClass =
-  | "missed"
-  | "failed"
-  | "no_english_author"
-  | "no_hebrew_author"
-  | "no_hebrew_editions"
-  | "no_author_books"
-  | "catalog_truncated"
-  | "unbridged_books"
-  | "catalog_checked";
-
-export interface WorkDecision {
-  missed: boolean;
-  failed: boolean;
-  class: EvidenceClass;
-  /** Only set when asked for with `withBook`. */
-  book?: { simania_id: number; title: string };
-  /** Only set with `withBook` when the names came from NLI: the Hebrew names searched. */
-  names?: string[];
-  nliDerived?: boolean;
-  /** Only set when asked for with `withName`: the name the book was found under. */
-  hebrewName?: string;
-}
 
 export interface WikidataWorkEntity {
   id: string;
@@ -414,156 +372,6 @@ export async function decideHebrewEdition(
   if (translator) return "translated_no_original";
   if (failed) return "provider_failure";
   return "no_evidence";
-}
-
-function authorQuery(author: string): string {
-  const words = author.trim().split(/\s+/).filter(Boolean);
-  return words.length <= 1 ? (words[0] ?? "") : `${words[0]} ${words.at(-1)}`;
-}
-
-/**
- * Independently decide whether an in-use work has a missed Hebrew translation.
- * Provider failures are deliberately not treated as a negative measurement.
- */
-export async function decideMissedTranslation(
-  work: Pick<InUseWork, "original_title" | "original_authors">,
-  linkedSimaniaIds: ReadonlySet<number>,
-  providers: MeasureProviders,
-  options: { withBook?: boolean; withName?: boolean } = {},
-): Promise<WorkDecision> {
-  try {
-    const englishAuthor = work.original_authors?.[0]?.trim() ?? "";
-    if (!englishAuthor) {
-      return { missed: false, failed: false, class: "no_english_author" };
-    }
-    let names: string[];
-    if (providers.hebrewNames) {
-      names = await providers.hebrewNames(englishAuthor);
-    } else if (providers.hebrewAuthor) {
-      const answer = await providers.hebrewAuthor(englishAuthor);
-      names = answer ? [answer] : [];
-    } else names = [];
-    let nliDerived = false;
-    if (names.length === 0 && providers.nliAuthor) {
-      const nli = await providers.nliAuthor(englishAuthor);
-      if (nli.names.length > 0) {
-        names = nli.names;
-        nliDerived = true;
-      } else if (nli.records === 0 && nameGuardOk(englishAuthor)) {
-        return { missed: false, failed: false, class: "no_hebrew_editions" };
-      }
-    }
-    if (names.length === 0) {
-      return { missed: false, failed: false, class: "no_hebrew_author" };
-    }
-    const ctx: TitleContext = {};
-    if (
-      providers.siblingTitles &&
-      /\s(?:and|&|\+)\s/i.test(work.original_title)
-    ) {
-      ctx.siblingTitles = await providers.siblingTitles(
-        englishAuthor,
-        work.original_title,
-      );
-    }
-
-    // Union over all names; a book keeps the first name it was found under.
-    const books = new Map<number, { title: string; name: string }>();
-    let listed = 0;
-    let truncated = false;
-    for (const name of names) {
-      const query = authorQuery(name);
-      for (let offset = 0; offset < 300; offset += 50) {
-        const page = await providers.searchBooks(query, 50, offset);
-        listed += page.length;
-        for (const book of page) {
-          const id = simaniaId(book);
-          if (
-            id !== null && !linkedSimaniaIds.has(id) &&
-            HEBREW.test(book.title) &&
-            (similarity(name, book.author ?? "") >= 0.6 ||
-              sameAuthorSkeleton(name, book.author ?? "")) &&
-            !books.has(id)
-          ) {
-            books.set(id, { title: book.title, name });
-          }
-        }
-        if (page.length < 50) break;
-        if (offset + 50 >= 300) truncated = true;
-      }
-    }
-
-    // NLI only: a surname query recovers catalogs that do not index the full
-    // name. It is safe only with the full-name skeleton filter.
-    if (nliDerived && books.size === 0) {
-      for (const name of names) {
-        const query = name.trim().split(/\s+/u).filter(Boolean).at(-1) ?? "";
-        if (!query) continue;
-        for (let offset = 0; offset < 300; offset += 50) {
-          const page = await providers.searchBooks(query, 50, offset);
-          listed += page.length;
-          for (const book of page) {
-            const id = simaniaId(book);
-            if (
-              id !== null && !linkedSimaniaIds.has(id) &&
-              HEBREW.test(book.title) &&
-              sameAuthorSkeleton(name, book.author ?? "") && !books.has(id)
-            ) {
-              books.set(id, { title: book.title, name });
-            }
-          }
-          if (page.length < 50) break;
-          if (offset + 50 >= 300) truncated = true;
-        }
-      }
-    }
-
-    let unbridged = false;
-    for (const [bookId, { title, name }] of books) {
-      const [nli, wikidata] = await Promise.all([
-        providers.nliOriginal(title, name),
-        providers.wikidataOriginal(title),
-      ]);
-      let page: string | undefined;
-      if (!nli?.title && !wikidata?.title && providers.pageOriginal) {
-        page = (await providers.pageOriginal(bookId))?.title;
-      }
-      for (const original of [nli?.title, wikidata?.title, page]) {
-        if (!original) continue;
-        if (titleMatches(work.original_title, original, ctx)) {
-          return {
-            missed: true,
-            failed: false,
-            class: "missed",
-            ...(options.withBook
-              ? {
-                book: { simania_id: bookId, title },
-                ...(nliDerived ? { names, nliDerived } : {}),
-              }
-              : {}),
-            ...(options.withName ? { hebrewName: name } : {}),
-          };
-        }
-      }
-      if (!nli?.title && !wikidata?.title && !page) unbridged = true;
-    }
-    const evidence: EvidenceClass = truncated
-      ? "catalog_truncated"
-      : unbridged
-      ? "unbridged_books"
-      : listed === 0
-      ? "no_author_books"
-      : "catalog_checked";
-    return { missed: false, failed: false, class: evidence };
-  } catch (error) {
-    if (
-      error instanceof PageBlockedError || error instanceof PageCapError ||
-      error instanceof PageErrorsError
-    ) {
-      throw error;
-    }
-    return { missed: false, failed: true, class: "failed" };
-  }
 }
 
 function apostropheVariants(title: string): string[] {
