@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { mapGenreRows } from "../../public/js/data.js";
+import { loadGenreShelves, mapGenreRows } from "../../public/js/data.js";
 import {
   addBookRequestForRecommendation,
+  loadStoredRecommendations,
   mapStoredRecommendationRow,
   openRecommendationCard,
 } from "../../public/js/recs.js";
@@ -83,7 +84,67 @@ function openDeps(calls, opened) {
   };
 }
 
+function stubClient(tableHandlers, selects) {
+  return {
+    from(table) {
+      const query = {
+        select(sel) {
+          selects.push({ table, sel });
+          return query;
+        },
+        eq() {
+          return query;
+        },
+        order() {
+          return query;
+        },
+        in() {
+          return query;
+        },
+        then(onFulfilled, onRejected) {
+          const handler = tableHandlers[table] ?? (() => ({ data: [], error: null }));
+          return Promise.resolve(handler()).then(onFulfilled, onRejected);
+        },
+      };
+      return query;
+    },
+  };
+}
+
 describe("stale stored edition pairings", () => {
+  describe("supabase selects include edition work_id", () => {
+    it("loadStoredRecommendations selects work_id inside editions(...)", async () => {
+      const selects = [];
+      const client = stubClient(
+        {
+          recommendations: () => ({ data: [], error: null }),
+        },
+        selects,
+      );
+      await loadStoredRecommendations(client);
+      const recSelect = selects.find((entry) => entry.table === "recommendations");
+      assert.ok(recSelect);
+      assert.match(recSelect.sel, /editions\s*\([^)]*work_id/s);
+    });
+
+    it("loadGenreShelves selects work_id inside editions(...)", async () => {
+      const selects = [];
+      const client = stubClient(
+        {
+          genre_recommendations: () => ({ data: [], error: null }),
+          shelf_books: () => ({ data: [], error: null }),
+          genre_preferences: () => ({ data: [], error: null }),
+        },
+        selects,
+      );
+      await loadGenreShelves(client);
+      const genreSelect = selects.find(
+        (entry) => entry.table === "genre_recommendations",
+      );
+      assert.ok(genreSelect);
+      assert.match(genreSelect.sel, /editions\s*\([^)]*work_id/s);
+    });
+  });
   describe("genre shelves", () => {
     it("shows Hebrew edition when edition work_id matches the row", () => {
       const book = mapGenreRows([genreRow()], new Map())[0].books[0];

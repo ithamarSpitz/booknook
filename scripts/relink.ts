@@ -87,7 +87,11 @@ export interface RunDeps {
   connectLive: (
     credentials: { user: string; password: string },
   ) => Promise<Sql>;
-  loadWorks: (sql: Sql, limit: number | null) => Promise<RelinkWork[]>;
+  loadWorks: (
+    sql: Sql,
+    limit: number | null,
+    mode: "dry" | "live",
+  ) => Promise<RelinkWork[]>;
   matchWork: typeof matchWork;
   matchDeps?: (
     sql: Sql,
@@ -162,9 +166,16 @@ export function parseArgs(args: string[]): RelinkOptions | null {
   return options;
 }
 
+function pgErrorCode(error: unknown): string | null {
+  if (typeof error !== "object" || error === null) return null;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === "string" ? code : null;
+}
+
 export async function loadWorks(
   sql: Sql,
   limit: number | null,
+  mode: "dry" | "live" = "live",
 ): Promise<RelinkWork[]> {
   const works = await sql<Array<Omit<RelinkWork, "editions" | "match_state">>>`
     select w.id, w.hardcover_id, w.original_title, w.original_authors
@@ -178,11 +189,23 @@ export async function loadWorks(
     where e.simania_id > 0
     order by e.simania_id
   `;
-  const states = await sql<
-    Array<{ work_id: string; matcher_version: number; matched_at: string }>
-  >`
-    select work_id, matcher_version, matched_at from public.work_match_state
-  `;
+  let states: Array<
+    { work_id: string; matcher_version: number; matched_at: string }
+  > = [];
+  let matchStateAbsent = false;
+  try {
+    states = await sql<
+      Array<{ work_id: string; matcher_version: number; matched_at: string }>
+    >`
+      select work_id, matcher_version, matched_at from public.work_match_state
+    `;
+  } catch (error) {
+    if (mode === "dry" && pgErrorCode(error) === "42P01") {
+      matchStateAbsent = true;
+    } else {
+      throw error;
+    }
+  }
   const byWork = new Map<string, EditionRow[]>();
   for (const edition of editions) {
     if (edition.work_id === null) continue;
@@ -200,7 +223,30 @@ export async function loadWorks(
     value: editions.filter((edition) => edition.work_id !== null).length,
     enumerable: false,
   });
+  if (matchStateAbsent) {
+    Object.defineProperty(loaded, "matchStateAbsent", {
+      value: true,
+      enumerable: false,
+    });
+  }
   return loaded;
+}
+
+export async function assertLiveMigrationReady(sql: Sql): Promise<void> {
+  if (typeof (sql as unknown) !== "function") return;
+  const rows = await sql<
+    Array<{ link_changes: string | null; work_match_state: string | null }>
+  >`
+    select
+      to_regclass('public.link_changes')::text as link_changes,
+      to_regclass('public.work_match_state')::text as work_match_state
+  `;
+  const row = rows[0];
+  if (!row?.link_changes || !row?.work_match_state) {
+    const error = new Error("live relink requires the link_changes migration");
+    (error as { exitCode?: number }).exitCode = EXIT_REFUSED;
+    throw error;
+  }
 }
 
 function toEditionRow(raw: Record<string, unknown>): EditionRow {
@@ -574,7 +620,13 @@ export async function main(
     sql = options.mode === "dry"
       ? await deps.openProdDb({ readOnly: true })
       : await deps.connectLive(credentials!);
-    const works = await deps.loadWorks(sql, options.limit);
+    if (options.mode === "live") {
+      await assertLiveMigrationReady(sql);
+    }
+    const works = await deps.loadWorks(sql, options.limit, options.mode);
+    const matchStateAbsent = (
+      works as RelinkWork[] & { matchStateAbsent?: boolean }
+    ).matchStateAbsent === true;
     const defaultSession: DefaultMatchSession = {
       page: createPageProvider({
         rawPage: fetchPageOriginal,
@@ -610,7 +662,13 @@ export async function main(
         page: defaultSession.page.stats(),
       }),
     });
-    await deps.writeArtifacts(out, result);
+    const artifactResult = matchStateAbsent
+      ? {
+        ...result,
+        report: { ...result.report, match_state: "absent" as const },
+      }
+      : result;
+    await deps.writeArtifacts(out, artifactResult);
     if (result.stopped !== null) return result.stopped;
     if (options.mode === "dry") return 0;
 
@@ -642,6 +700,7 @@ export async function main(
   } catch (error) {
     deps.error(error instanceof Error ? error.message : String(error));
     const exitCode = (error as { exitCode?: unknown })?.exitCode;
+    if (exitCode === EXIT_REFUSED) return EXIT_REFUSED;
     if (exitCode === 6 || exitCode === 7 || exitCode === 8) return exitCode;
     const name = (error as { name?: unknown })?.name;
     if (name === "PageBlockedError") return 6;
