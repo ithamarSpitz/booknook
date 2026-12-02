@@ -53,6 +53,8 @@ No specific book may appear in code, tests or config:
 ## Change (one migration file)
 
 1. **Enum:** `alter type public.resolve_status add value if not exists 'unlinked';`
+**Idempotent where Postgres allows (review finding):** `create table if not exists`, `create index if not exists`; create policies and triggers guarded by `drop … if exists` only for objects this migration itself creates, or by a `pg_policies`/`pg_trigger` existence check; the role in a `do $$ … if not exists` block.
+
 2. **Table `public.link_changes`:**
    - **Columns:**
      - `id bigint generated always as identity primary key`;
@@ -74,12 +76,13 @@ No specific book may appear in code, tests or config:
    - `SELECT` on `works`, `editions`, `author_names`, `authors` and `link_changes`;
    - `UPDATE (work_id, resolve_status, resolved_at)` on `editions`;
    - `INSERT` on `link_changes`;
-   - `INSERT, UPDATE` on `work_match_state`;
+   - `SELECT, INSERT, UPDATE` on `work_match_state`. SELECT is needed because an UPDATE … WHERE work_id = … and an upsert read the row. Planner fix after two reviews; within the ruling's "SELECT as needed".
    - `USAGE` on the identity sequence;
    - **nothing on** `shelf_books`, `shelves`, `book_events`, `recommendations` or `profiles`.
    - Wrap it in `do $$ … if not exists (select 1 from pg_roles where rolname='relink_job') …`.
    - **RLS, per operator ruling (2026-12-02), quoted:** "role-specific RLS policies `TO relink_job` (SELECT on the read tables; UPDATE on editions limited by the column grants; INSERT on link_changes; INSERT/UPDATE on work_match_state). Never BYPASSRLS, and no policy may widen anything for anon/authenticated."
-     - One policy per table and command, each `TO relink_job` only. No existing policy is altered or dropped.
+     - One policy per table and command, each `TO relink_job` only (a single role, never a role list). No existing policy is altered or dropped.
+     - The policy set must cover every command the role uses: SELECT on works, editions, authors, author_names, link_changes and work_match_state; UPDATE on editions; INSERT on link_changes; INSERT and UPDATE on work_match_state.
      - **Why not copy the reader role (S56), which does have BYPASSRLS:** the operator, quoted: "it's SELECT-only and needs to read every row to measure, so bypassing RLS widens what it can read, not what it can write. The write role is different: a bypass there would let a leaked password change any row its grants allow." So: **no `bypassrls` anywhere in this migration.**
 5. **Types:** add `'unlinked'` to the `resolve_status` union in `_shared/types.ts` and the JSDoc in `public/js/contract.js`. Nothing else in the app changes here; B1-T3 handles the readers.
 
@@ -91,12 +94,12 @@ No specific book may appear in code, tests or config:
   - as `relink_job` (`set local role`), an UPDATE of one edition's `work_id` changes **exactly 1 row**, proved with `results_eq`/`is()` on the row count and the new value, never `lives_ok` alone;
   - an UPDATE of `editions.title` fails (column grant);
   - an INSERT into `link_changes` adds exactly 1 row (`is()` on a count);
-  - an INSERT, then UPDATE, of one `work_match_state` row works (`is()`);
+  - an INSERT of one `work_match_state` row adds exactly 1 row, and an UPDATE of it changes exactly 1 row (`is()` on counts for both; no bare statements);
   - `relink_job` can neither read nor update `shelf_books` (`throws_ok` 42501 for both);
   - `relink_job` is not BYPASSRLS (`is((select rolbypassrls from pg_roles where rolname='relink_job'), false)`);
-  - for `anon`/`authenticated`, nothing new is visible or writable: they can't select `link_changes` or `work_match_state`, and their access to `editions` is unchanged;
+  - for `anon`/`authenticated`, nothing new is visible or writable: they can't select, insert into or update `link_changes` or `work_match_state` (assert each as a denial or 0 rows), and they can't update `editions.work_id` (the same result as before the migration);
   - `authenticated` can't select `link_changes`.
-- **`tests/functions/link-changes-migration.test.ts` (deno, static):** reads the migration file and asserts that it contains no `bypassrls` (case-insensitive), that every `create policy` in it is `to relink_job`, and that it has no `drop policy` or `alter policy`.
+- **`tests/functions/link-changes-migration.test.ts` (deno, static):** reads the migration file and asserts that it contains no `bypassrls` (case-insensitive), and that every `create policy` names exactly one role, `relink_job`: parse the `to <roles>` list and reject any other role or a comma list, for example `to relink_job, authenticated`. It also asserts that it has no `alter policy`, and no `drop policy` except an `if exists` on a policy this file creates.
 - **All existing deno tests pass unedited**, and the types compile.
 
 ## Contract
