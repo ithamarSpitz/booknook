@@ -11,6 +11,7 @@ import type {
   EditionRow,
   LinkEditionRequest,
   LinkEditionResponse,
+  ResolveStatus,
 } from "../_shared/types.ts";
 import {
   body,
@@ -126,29 +127,34 @@ export function createHandler(overrides: Partial<FunctionDeps> = {}) {
         simaniaId,
         suppliedProviders(supplied),
       );
+      if ((edition.resolve_status as ResolveStatus) === "unlinked") {
+        throw new HttpError(409, "Edition belongs to another work.");
+      }
       let duplicateWorkId: string | null = null;
       if (edition.work_id && edition.work_id !== input.work_id) {
         await requireSameBook(db, edition.work_id, input.work_id);
         duplicateWorkId = edition.work_id;
       }
       if (!edition.work_id) {
-        // Claim only an unlinked row. PostgreSQL rechecks this predicate after
-        // waiting for a concurrent writer, including one in another request.
+        // Claim only while work_id is still null and resolve_status is not
+        // unlinked. PostgreSQL rechecks this predicate after waiting for a
+        // concurrent writer, including one in another request.
         const claim = await db.from("editions").update({
           work_id: input.work_id,
           resolve_status: input.source,
           resolved_at: new Date().toISOString(),
-        }).eq("simania_id", simaniaId).is("work_id", null);
+        }).eq("simania_id", simaniaId).is("work_id", null)
+          .neq("resolve_status", "unlinked");
         if (claim.error) dbFailure(claim.error);
       }
       const stored = await db.from("editions").select("*")
         .eq("simania_id", simaniaId).single();
       if (stored.error) dbFailure(stored.error);
       const linked = stored.data as EditionRow;
+      if (!linked.work_id) {
+        throw new HttpError(409, "Edition belongs to another work.");
+      }
       if (linked.work_id !== input.work_id && linked.work_id !== duplicateWorkId) {
-        if (!linked.work_id) {
-          throw new HttpError(409, "Edition belongs to another work.");
-        }
         await requireSameBook(db, linked.work_id, input.work_id);
         duplicateWorkId = linked.work_id;
       }

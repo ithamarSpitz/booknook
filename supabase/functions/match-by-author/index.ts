@@ -109,7 +109,7 @@ async function hardcoverForEdition(
   resolve: FunctionDeps["ensureResolved"],
 ): Promise<{ hardcoverId: number | null; edition: EditionRow }> {
   let row = edition;
-  if (!row.work_id) {
+  if (!row.work_id && row.resolve_status !== "unlinked") {
     row = await resolve(db, row);
   }
   if (!row.work_id) return { hardcoverId: null, edition: row };

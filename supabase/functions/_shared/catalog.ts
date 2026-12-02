@@ -727,6 +727,7 @@ export async function ensureResolved(
   overrides: Partial<CatalogProviders> = {},
 ): Promise<EditionRow> {
   if (edition.simania_id < 0) return edition;
+  if (edition.resolve_status === "unlinked") return edition;
   const api = { ...providers, ...overrides };
   const now = api.now();
   if (

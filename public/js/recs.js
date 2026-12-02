@@ -217,6 +217,8 @@ function linkSourceFromAuthorMatch(resolveStatus) {
   return null;
 }
 
+export { linkSourceFromAuthorMatch };
+
 /**
  * Decide the single clear Simania winner from the catalog fallback. Linking is
  * deliberately left to localizeRecommendations so every path uses the same
