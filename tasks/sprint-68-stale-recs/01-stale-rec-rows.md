@@ -51,7 +51,8 @@ Fixtures are invented. `python3 /home/ubuntu/operator/s55-check-diff.py` must ex
 
 1. **`public/js/data.js` `loadGenreShelves`:**
    - Add `work_id` to the embedded `editions (…)` select, keeping title, author and cover_url.
-   - When a row has a `simania_id` and its embedded `editions.work_id` is not equal to the row's `work_id` (including null, as after an unlink), render the row **as english-only**: the same shape as a row with `simania_id === null` (`english_only: true`, no Hebrew edition fields). The work data, position and genre are unchanged.
+   - **Unknown is not stale (planner fix after review):** when the embedded `editions` object has **no** `work_id` key (undefined), the pairing is unknown and the row renders exactly as today. The real select always returns the key (value or null), so in production every row is checked. Existing mapping fixtures that predate this field stay valid **unedited**.
+   - When a row has a `simania_id` and its embedded `editions` object **has a `work_id` key** whose value is not equal to the row's `work_id` (an explicit `null`, as after an unlink, or another work's id), render the row **as english-only**: the same shape as a row with `simania_id === null` (`english_only: true`, no Hebrew edition fields). The work data, position and genre are unchanged.
 2. **`public/js/recs.js` `loadStoredRecommendations`:** the same rule. Add `work_id` to the embedded `editions (…)` select. A stale pairing renders as the english-only card shape this module already uses for rows without a Hebrew edition.
 3. **Unchanged:**
    - a row whose edition's `work_id` equals the row's `work_id` renders exactly as today;
@@ -60,9 +61,10 @@ Fixtures are invented. `python3 /home/ubuntu/operator/s55-check-diff.py` must ex
 
 ## Existing tests (named planner change, approved)
 
-**`tests/web/data.test.mjs`:** the assertion that pins the genre-shelves select string (around line 389, `editions (title, author, cover_url)`) is updated to the new select with `work_id` inside `editions (…)`. Only that pinned string changes.
-
-If `tests/web/recs.test.mjs` pins the recommendations select string the same way, the same one-string update is allowed there. Report it. Any other existing-test failure: STOP and report.
+**`tests/web/data.test.mjs`:** the assertion that pins the genre-shelves select string (around line 389, `editions (title, author, cover_url)`) is updated to the new select with `work_id` inside `editions (…)`. **Only that one pinned string changes.**
+- No mapping fixture in `data.test.mjs` or `recs.test.mjs` is edited. The unknown-key rule above keeps them valid.
+- `recs.test.mjs` doesn't pin the recs select, so it is **not edited at all**.
+- Any other existing-test failure: STOP and report.
 
 ## New tests (`tests/web/stale-rec-rows.test.mjs`; invented rows)
 
@@ -70,7 +72,8 @@ If `tests/web/recs.test.mjs` pins the recommendations select string the same way
   - a row whose edition `work_id` equals the row's renders with the Hebrew edition, as today;
   - an edition `work_id` of null renders english-only;
   - an edition `work_id` of another work renders english-only;
-  - a row with `simania_id` null is unchanged.
+  - a row with `simania_id` null is unchanged;
+  - an `editions` object without a `work_id` key renders exactly as today (unknown, not stale).
 - **Stored recommendations:** the same four cases.
 
 All other existing tests pass unedited.
