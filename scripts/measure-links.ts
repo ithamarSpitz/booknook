@@ -127,6 +127,9 @@ export interface WorkDecision {
   class: EvidenceClass;
   /** Only set when asked for with `withBook`. */
   book?: { simania_id: number; title: string };
+  /** Only set with `withBook` when the names came from NLI: the Hebrew names searched. */
+  names?: string[];
+  nliDerived?: boolean;
   /** Only set when asked for with `withName`: the name the book was found under. */
   hebrewName?: string;
 }
@@ -533,7 +536,10 @@ export async function decideMissedTranslation(
             failed: false,
             class: "missed",
             ...(options.withBook
-              ? { book: { simania_id: bookId, title } }
+              ? {
+                book: { simania_id: bookId, title },
+                ...(nliDerived ? { names, nliDerived } : {}),
+              }
               : {}),
             ...(options.withName ? { hebrewName: name } : {}),
           };
