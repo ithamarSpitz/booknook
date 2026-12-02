@@ -71,6 +71,7 @@ import {
 import {
   cachedFetch,
   type CacheStats,
+  isCachedFresh,
   newStats,
 } from "./lib/provider-cache.ts";
 import { cacheDir as resolveCacheDir, runsDir } from "./lib/run-dirs.ts";
@@ -90,6 +91,18 @@ import {
   type EvidenceClass,
 } from "./measure-links.ts";
 import {
+  createNliAuthorMemo,
+  createPageProvider,
+  DEFAULT_PAGE_CAP,
+  fetchPageOriginal,
+  PAGE_SPACING_MS,
+  PageBlockedError,
+  PageCapError,
+  PageErrorsError,
+} from "./lib/page-provider.ts";
+import { simaniaPageUrl } from "./lib/simania-page.ts";
+import { fetchNliAuthor } from "./lib/nli-names.ts";
+import {
   newRunId,
   openRunOut,
   readResume,
@@ -103,7 +116,7 @@ import {
 } from "./repair-links.ts";
 
 const USAGE =
-  "Usage: rematch:cached [--apply] [--hebrew] [--explain] [--hardcover-id <id>] [--offset <n>] [--limit <n>] [--from <path>] [--cache-dir <dir>] [--no-cache] [--runs-dir <dir>] [--min-hardcover <n>] [--force-hardcover] [--concurrency <1-4>] [--work-timeout <30-3600>] [--out <file>] [--resume <file>] [--incremental [--max-age-days <1-365>]] [--in-use]";
+  "Usage: rematch:cached [--apply] [--hebrew] [--explain] [--hardcover-id <id>] [--offset <n>] [--limit <n>] [--from <path>] [--cache-dir <dir>] [--no-cache] [--runs-dir <dir>] [--min-hardcover <n>] [--force-hardcover] [--concurrency <1-4>] [--work-timeout <30-3600>] [--out <file>] [--resume <file>] [--incremental [--max-age-days <1-365>]] [--in-use] [--page-cap <positive integer>]";
 
 const BUDGET_CHECK_EVERY = 50;
 const PROGRESS_EVERY = 25;
@@ -247,6 +260,16 @@ export interface RunDeps {
   isSearchDocumentBook: (book: HardcoverBook) => boolean;
   hardcoverDailyRemaining: () => Promise<number | null>;
   checkHardcoverBudget: typeof checkHardcoverBudget;
+  /** Third bridge (CLI only): the original title on a Simania book page. */
+  pageOriginal?: (simaniaId: number) => Promise<{ title: string } | null>;
+  /** NLI author names (CLI only), used when every other name source is empty. */
+  nliAuthor?: (
+    englishName: string,
+  ) => Promise<{ records: number; names: string[] }>;
+  /** Test seam: whether a page is cached (default: the resolved cache dir). */
+  pageCached?: (simaniaId: number) => Promise<boolean>;
+  /** Test seam: spacing between live page fetches (default 1000 ms). */
+  pageSpacingMs?: number;
   /** Test seam: works between budget checks (default 50). */
   budgetCheckEvery?: number;
   now: () => Date;
@@ -423,6 +446,7 @@ interface CliOptions {
   incremental: boolean;
   maxAgeDays: number;
   inUse: boolean;
+  pageCap: number;
 }
 
 function parseArgs(args: string[]): CliOptions | null {
@@ -444,7 +468,9 @@ function parseArgs(args: string[]): CliOptions | null {
     incremental: false,
     maxAgeDays: 30,
     inUse: false,
+    pageCap: DEFAULT_PAGE_CAP,
   };
+  let usedPageCap = false;
   let usedMaxAge = false;
   let usedOthers = false;
   let usedConcurrency = false;
@@ -457,15 +483,23 @@ function parseArgs(args: string[]): CliOptions | null {
     else if (arg === "--force-hardcover") options.forceHardcover = true;
     else if (arg === "--incremental") options.incremental = true;
     else if (arg === "--in-use") options.inUse = true;
-    else if (arg === "--max-age-days") {
+    else if (arg === "--page-cap") {
+      const value = args[++i];
+      if (usedPageCap || value === undefined || !/^[1-9]\d*$/.test(value)) {
+        return null;
+      }
+      const cap = Number(value);
+      if (!Number.isSafeInteger(cap)) return null;
+      options.pageCap = cap;
+      usedPageCap = true;
+    } else if (arg === "--max-age-days") {
       const value = args[++i];
       if (value === undefined || !/^\d+$/.test(value)) return null;
       const days = Number(value);
       if (days < 1 || days > 365) return null;
       options.maxAgeDays = days;
       usedMaxAge = true;
-    }
-    else if (arg === "--concurrency") {
+    } else if (arg === "--concurrency") {
       const value = args[++i];
       if (value === undefined || !/^[1-4]$/.test(value)) return null;
       options.concurrency = Number(value);
@@ -939,6 +973,27 @@ async function mainInner(
     deps.error(USAGE);
     return 2;
   }
+  // Run-scoped shared providers (S64): only when the CLI supplied the deps.
+  const pageCacheDir = resolveCacheDir(args, Deno.env);
+  const pageShared = deps.pageOriginal
+    ? createPageProvider({
+      rawPage: deps.pageOriginal,
+      pageCached: deps.pageCached ?? (pageCacheDir
+        ? (id) => isCachedFresh(simaniaPageUrl(id), { dir: pageCacheDir })
+        : () => Promise.resolve(false)),
+      pageCap: options.pageCap,
+      spacingMs: deps.pageSpacingMs ?? PAGE_SPACING_MS,
+      warn: deps.error,
+    })
+    : undefined;
+  const nliShared = deps.nliAuthor
+    ? createNliAuthorMemo(deps.nliAuthor)
+    : undefined;
+  let nliAuthorCalls = 0;
+  const pageFields = () => ({
+    ...(pageShared ? pageShared.stats() : {}),
+    ...(nliShared ? { nli_author_calls: nliAuthorCalls } : {}),
+  });
 
   const budgetOkay = await deps.checkHardcoverBudget({
     min: options.minHardcover,
@@ -961,6 +1016,46 @@ async function mainInner(
       return 2;
     }
   }
+  const isPageStop = (error: unknown) =>
+    error instanceof PageBlockedError || error instanceof PageCapError ||
+    error instanceof PageErrorsError;
+  // Logs the measure-style error line, finishes the run record, returns the exit code.
+  const finishPageStop = (
+    error: unknown,
+    lastIndex: number,
+    works: number,
+  ): number => {
+    let code: number;
+    let stopped: string;
+    if (error instanceof PageBlockedError) {
+      stopped = "simania_page_blocked";
+      code = 6;
+      deps.error(JSON.stringify({
+        error: stopped,
+        simania_id: error.simaniaId,
+        reason: error.reason,
+      }));
+    } else if (error instanceof PageCapError) {
+      stopped = "page_cap_reached";
+      code = 7;
+      deps.error(JSON.stringify({ error: stopped, page_cap: error.cap }));
+    } else {
+      const e = error as PageErrorsError;
+      stopped = "simania_page_errors";
+      code = 8;
+      deps.error(JSON.stringify({
+        error: stopped,
+        consecutive: e.consecutive,
+        page_errors: e.pageErrors,
+        page_fetches: e.pageFetches,
+      }));
+    }
+    finishRun(
+      { works, ...pageFields(), ...populationFields() },
+      { stopped, last_index: lastIndex },
+    );
+    return code;
+  };
   const finalIndices = resumeState?.finalIndices ?? new Set<number>();
   const outPath = options.resume ?? options.out;
 
@@ -1026,7 +1121,11 @@ async function mainInner(
     if (options.hebrew) {
       let loaded = await deps.loadUnlinkedEditions(sql);
       if (options.incremental) {
-        loaded = incrementalFilter(loaded, (e) => String(e.simania_id), "hebrew");
+        loaded = incrementalFilter(
+          loaded,
+          (e) => String(e.simania_id),
+          "hebrew",
+        );
       }
       const editions = loaded.slice(
         options.offset,
@@ -1768,11 +1867,23 @@ async function mainInner(
             },
             linkedSimaniaIds,
             {
-              hebrewAuthor: async (name) =>
-                (await rematchDeps.hebrewNames({
+              hebrewNames: (name) =>
+                rematchDeps.hebrewNames({
                   ...work,
                   original_authors: [name],
-                }))[0] ?? null,
+                }),
+              ...(pageShared ? { pageOriginal: pageShared.provider } : {}),
+              ...(nliShared
+                ? {
+                  nliAuthor: (name: string) => {
+                    nliAuthorCalls++;
+                    return nliShared(name).catch((error) => {
+                      rememberFailure("nli", error);
+                      throw error;
+                    });
+                  },
+                }
+                : {}),
               searchBooks: rematchDeps.searchBooks,
               nliOriginal: async (title, name) => {
                 try {
@@ -1801,9 +1912,13 @@ async function mainInner(
           else evidence = decision.class;
           if (decision.book) {
             const loaded = await candidateEdition(decision.book.simania_id);
-            const knownNames = loaded
+            const dbNames = loaded
               ? await agreementNames(work.original_authors ?? [])
               : null;
+            // NLI-derived names were already sound-checked: one more known name.
+            const knownNames = dbNames && decision.nliDerived
+              ? [...dbNames, ...(decision.names ?? [])]
+              : dbNames;
             if (loaded && knownNames) {
               if (
                 !authorAgreesWithWork(
@@ -1938,6 +2053,7 @@ async function mainInner(
     let done = 0;
     let stop = false;
     let stopInfo: { remaining: number } | null = null;
+    let pageStop: unknown = null;
     const held = new Set<number>();
     const resolvedProposals: Array<Proposal | null> = works.map(() => null);
     const flush = () => {
@@ -1980,6 +2096,13 @@ async function mainInner(
           runOut?.write(index, lines);
           if (held.has(index)) heldLines.set(index, lines.slice());
           else recordWork(index, lines, false);
+        } catch (error) {
+          if (!isPageStop(error)) throw error;
+          // A page block, cap or 5xx streak stops the run; no retry.
+          pageStop ??= error;
+          stop = true;
+          held.add(index);
+          return;
         } finally {
           buffers[index] = lines;
           flush();
@@ -2014,6 +2137,11 @@ async function mainInner(
     );
     const rejected = results.find((r) => r.status === "rejected");
     let rechecked = 0;
+    if (pageStop !== null && !rejected) {
+      held.clear();
+      flush();
+      return finishPageStop(pageStop, maxIndex, processed);
+    }
     if (stopInfo === null && !rejected) {
       // One more attempt for each provider failure, with the worker pool.
       try {
@@ -2036,8 +2164,17 @@ async function mainInner(
           },
         );
       } catch (error) {
+        // A page stop first reached in the recheck pass ends the run the same way.
+        if (isPageStop(error)) {
+          for (const [index, first] of heldLines) {
+            recordWork(index, first, false);
+          }
+        }
         held.clear();
         flush();
+        if (isPageStop(error)) {
+          return finishPageStop(error, maxIndex, processed);
+        }
         throw error;
       }
     }
@@ -2161,6 +2298,7 @@ async function mainInner(
       proposals,
       linked,
       skipped,
+      ...pageFields(),
       ...(rechecked > 0 ? { rechecked } : {}),
       ...(resumeState ? { resumed } : {}),
       ...populationFields(),
@@ -2205,7 +2343,11 @@ export function applyCliProviderPolicy(): void {
 
 /** Overrides used only when invoked as a CLI entrypoint. */
 export function cliOverrides(): Partial<RunDeps> {
-  return { strictLabel: wikidataHebrewAuthorStrict };
+  return {
+    strictLabel: wikidataHebrewAuthorStrict,
+    pageOriginal: fetchPageOriginal,
+    nliAuthor: (name) => fetchNliAuthor(name),
+  };
 }
 
 if (import.meta.main) {
