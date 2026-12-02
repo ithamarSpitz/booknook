@@ -2137,3 +2137,10 @@ sprints:
         file: tasks/sprint-68-stale-recs/01-stale-rec-rows.md
         stage: 1
         depends_on: []
+  S69-dry-premigration:
+    name: Relink dry runs work before the link_changes migration (absent match state / old enum); live requires the migration; guard test for the S68 select
+    tasks:
+      S69-T1:
+        file: tasks/sprint-69-dry-premigration/01-dry-before-migration.md
+        stage: 1
+        depends_on: []
