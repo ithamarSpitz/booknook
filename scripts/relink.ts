@@ -65,13 +65,55 @@ export const EXIT_REFUSED = 2;
 export const EXIT_BUDGET = 4;
 export const EXIT_BRAKE = 9;
 
-type EnvReader = { get(name: string): string | undefined };
+export type EnvReader = { get(name: string): string | undefined };
 
-type LiveCredentials = {
+export type LiveCredentials = {
   user: string;
   password: string;
   host?: string;
 };
+
+export interface LiveCredentialDeps {
+  env: EnvReader;
+  readEnvFile: typeof readEnvFile;
+  error: (message: string) => void;
+}
+
+export function resolveLiveCredentials(
+  deps: LiveCredentialDeps,
+): LiveCredentials | null {
+  if (deps.env.get("RELINK_MODE") !== "live") {
+    deps.error(
+      "Live relink requires RELINK_MODE=live, RELINK_DB_USER and RELINK_DB_PASSWORD.",
+    );
+    return null;
+  }
+
+  const envUser = deps.env.get("RELINK_DB_USER")?.trim();
+  const envPassword = deps.env.get("RELINK_DB_PASSWORD")?.trim();
+  const envHost = deps.env.get("TORIMITOR_DB_HOST")?.trim();
+  let fileValues: Record<string, string> = {};
+  const envFile = deps.env.get("BOOKNOOK_ENV_FILE")?.trim();
+  if ((!envUser || !envPassword || !envHost) && envFile) {
+    try {
+      fileValues = deps.readEnvFile(envFile);
+    } catch {
+      deps.error("BOOKNOOK_ENV_FILE could not be read.");
+      return null;
+    }
+  }
+
+  const user = envUser || fileValues.RELINK_DB_USER?.trim();
+  const password = envPassword || fileValues.RELINK_DB_PASSWORD?.trim();
+  const host = envHost || fileValues.TORIMITOR_DB_HOST?.trim();
+  if (!user || !password || user === prodDbConfig().user) {
+    deps.error(
+      "Live relink requires dedicated RELINK_DB_USER and RELINK_DB_PASSWORD credentials.",
+    );
+    return null;
+  }
+  return host ? { user, password, host } : { user, password };
+}
 
 export interface RelinkOptions {
   mode: "dry" | "live";
@@ -626,37 +668,8 @@ export async function main(
   }
   let credentials: LiveCredentials | null = null;
   if (options.mode === "live") {
-    if (deps.env.get("RELINK_MODE") !== "live") {
-      deps.error(
-        "Live relink requires RELINK_MODE=live, RELINK_DB_USER and RELINK_DB_PASSWORD.",
-      );
-      return EXIT_REFUSED;
-    }
-
-    const envUser = deps.env.get("RELINK_DB_USER")?.trim();
-    const envPassword = deps.env.get("RELINK_DB_PASSWORD")?.trim();
-    const envHost = deps.env.get("TORIMITOR_DB_HOST")?.trim();
-    let fileValues: Record<string, string> = {};
-    const envFile = deps.env.get("BOOKNOOK_ENV_FILE")?.trim();
-    if ((!envUser || !envPassword || !envHost) && envFile) {
-      try {
-        fileValues = deps.readEnvFile(envFile);
-      } catch {
-        deps.error("BOOKNOOK_ENV_FILE could not be read.");
-        return EXIT_REFUSED;
-      }
-    }
-
-    const user = envUser || fileValues.RELINK_DB_USER?.trim();
-    const password = envPassword || fileValues.RELINK_DB_PASSWORD?.trim();
-    const host = envHost || fileValues.TORIMITOR_DB_HOST?.trim();
-    if (!user || !password || user === prodDbConfig().user) {
-      deps.error(
-        "Live relink requires dedicated RELINK_DB_USER and RELINK_DB_PASSWORD credentials.",
-      );
-      return EXIT_REFUSED;
-    }
-    credentials = host ? { user, password, host } : { user, password };
+    credentials = resolveLiveCredentials(deps);
+    if (!credentials) return EXIT_REFUSED;
   }
 
   const now = deps.now();
