@@ -9,6 +9,7 @@ depends_on: []
 allowed_paths:
   - supabase/migrations/20261203000100_link_changes.sql
   - supabase/tests/14_link_changes.sql
+  - tests/functions/link-changes-migration.test.ts
   - supabase/functions/_shared/types.ts
   - public/js/contract.js
   - docs/contract.md
@@ -77,6 +78,9 @@ No specific book may appear in code, tests or config:
    - `USAGE` on the identity sequence;
    - **nothing on** `shelf_books`, `shelves`, `book_events`, `recommendations` or `profiles`.
    - Wrap it in `do $$ … if not exists (select 1 from pg_roles where rolname='relink_job') …`.
+   - **RLS, per operator ruling (2026-12-02), quoted:** "role-specific RLS policies `TO relink_job` (SELECT on the read tables; UPDATE on editions limited by the column grants; INSERT on link_changes; INSERT/UPDATE on work_match_state). Never BYPASSRLS, and no policy may widen anything for anon/authenticated."
+     - One policy per table and command, each `TO relink_job` only. No existing policy is altered or dropped.
+     - **Why not copy the reader role (S56), which does have BYPASSRLS:** the operator, quoted: "it's SELECT-only and needs to read every row to measure, so bypassing RLS widens what it can read, not what it can write. The write role is different: a bypass there would let a leaked password change any row its grants allow." So: **no `bypassrls` anywhere in this migration.**
 5. **Types:** add `'unlinked'` to the `resolve_status` union in `_shared/types.ts` and the JSDoc in `public/js/contract.js`. Nothing else in the app changes here; B1-T3 handles the readers.
 
 ## Tests
@@ -84,8 +88,15 @@ No specific book may appear in code, tests or config:
 - **`supabase/tests/14_link_changes.sql` (pgTAP; written, not run here):**
   - the enum has `unlinked`;
   - `link_changes` rejects UPDATE and DELETE;
-  - `relink_job` can update `editions.work_id` but not `editions.title`, can insert into `link_changes`, and can't touch `shelf_books`;
+  - as `relink_job` (`set local role`), an UPDATE of one edition's `work_id` changes **exactly 1 row**, proved with `results_eq`/`is()` on the row count and the new value, never `lives_ok` alone;
+  - an UPDATE of `editions.title` fails (column grant);
+  - an INSERT into `link_changes` adds exactly 1 row (`is()` on a count);
+  - an INSERT, then UPDATE, of one `work_match_state` row works (`is()`);
+  - `relink_job` can neither read nor update `shelf_books` (`throws_ok` 42501 for both);
+  - `relink_job` is not BYPASSRLS (`is((select rolbypassrls from pg_roles where rolname='relink_job'), false)`);
+  - for `anon`/`authenticated`, nothing new is visible or writable: they can't select `link_changes` or `work_match_state`, and their access to `editions` is unchanged;
   - `authenticated` can't select `link_changes`.
+- **`tests/functions/link-changes-migration.test.ts` (deno, static):** reads the migration file and asserts that it contains no `bypassrls` (case-insensitive), that every `create policy` in it is `to relink_job`, and that it has no `drop policy` or `alter policy`.
 - **All existing deno tests pass unedited**, and the types compile.
 
 ## Contract
