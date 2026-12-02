@@ -2101,3 +2101,32 @@ sprints:
         file: tasks/sprint-65-rules/01-lang-dict-author.md
         stage: 1
         depends_on: []
+  S66-shared-matcher:
+    name: "A1: move the final matcher into supabase/functions/_shared/match (pure move) and extract rematch's per-work decision as matchWork"
+    tasks:
+      A1-T1:
+        file: tasks/sprint-66-shared-matcher/01-move-libs.md
+        stage: 1
+        depends_on: []
+      A1-T2:
+        file: tasks/sprint-66-shared-matcher/02-match-work.md
+        stage: 2
+        depends_on:
+        - A1-T1
+  S67-relink-job:
+    name: "B1: relink schema (not applied), dry-by-default relink job with brake and revert, unlinked status readers, dry schedule workflow"
+    tasks:
+      B1-T1:
+        file: tasks/sprint-67-relink-job/01-migration.md
+        stage: 1
+        depends_on: []
+      B1-T2:
+        file: tasks/sprint-67-relink-job/02-relink-script.md
+        stage: 2
+        depends_on:
+        - B1-T1
+      B1-T3:
+        file: tasks/sprint-67-relink-job/03-status-readers-workflow.md
+        stage: 2
+        depends_on:
+        - B1-T1
