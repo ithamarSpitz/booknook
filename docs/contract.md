@@ -7,7 +7,7 @@ This is the binding interface for sprint S1. SQL, JSON, and TypeScript names are
 | PostgreSQL / TypeScript type | Exact values |
 |---|---|
 | `shelf_kind` / `ShelfKind` | `reading`, `read`, `want`, `stopped`, `custom` |
-| `resolve_status` / `ResolveStatus` | `pending`, `wikidata`, `nli`, `fuzzy`, `llm`, `not_found`, `hardcover`, `original_title`, `nli_author`, `omnibus`, `series` |
+| `resolve_status` / `ResolveStatus` | `pending`, `wikidata`, `nli`, `fuzzy`, `llm`, `not_found`, `hardcover`, `original_title`, `nli_author`, `omnibus`, `series`, `unlinked` |
 
 `llm` is reserved and is never produced in this build. `hardcover` marks an English edition (below). `original_title` marks an edition linked by the off-cloud repair script (below). Simania display text is stored and returned unchanged; normalization is only for matching.
 
@@ -67,6 +67,16 @@ Authenticated clients may select; only service-role Edge Functions write.
 | `details_at` | `timestamptz` | yes | none |
 
 Authenticated clients may select; only service-role Edge Functions write. Null `work_id` means unresolved or unavailable on Hardcover and never prevents shelving.
+
+### Relink schema
+
+`link_changes` is the append-only audit log written only by a live relink run. It records the edition (`simania_id`), nullable work IDs and required resolution statuses before and after the decision, an `action` of `link`, `unlink`, or `relink`, the required `rule`, optional `route`, JSON `evidence` (default `{}`), `matcher_version`, `run_id`, and creation time. Its identity `id` is the primary key and `run_id` is indexed. Updates and deletes are rejected. RLS is enabled with no client policies.
+
+`work_match_state` stores one row per work: `work_id` (primary key, cascading from `works`), the latest `matcher_version`, and `matched_at`. RLS is enabled with no client policies. The `works` row itself is unchanged.
+
+`relink_job` is a `NOLOGIN` database role; the operator creates or configures login credentials separately. It may select `works`, `editions`, `authors`, `author_names`, `link_changes`, and `work_match_state`; update only `editions.work_id`, `editions.resolve_status`, and `editions.resolved_at`; insert `link_changes`; and insert or update `work_match_state`. It has identity-sequence usage and no access to reader library, recommendation, or profile tables. Every permitted table command has a policy scoped only to `relink_job`; the role does not bypass RLS.
+
+`unlinked` is set only by the relink job's unlink decision. `ensureResolved` never retries it. Only the relink job may move a work out of `unlinked`, and only from the shared decision under a newer matcher version. Dry runs write neither production rows nor `link_changes` rows.
 
 **English editions.** A book that is not on Simania can be shelved as its English Hardcover edition: an `editions` row with `simania_id = -hardcover_id` (always negative; Simania IDs are always positive), `work_id` set to that Hardcover work, `resolve_status = 'hardcover'` and `resolved_at` now. It never goes through the Hebrew resolution procedure, Wikidata, NLI or Simania. Its display fields come from the Hardcover book: `title` = Hardcover `title`; `author` = cached contributor names joined with `, ` (null if none); `publisher` = `default_physical_edition.publisher.name`; `year` = `release_year`; `pages` = `pages`, else `default_physical_edition.pages`; `description` = `description` as plain text (`<br>` and `</p>` become a newline, other tags are removed, HTML entities decoded, runs of more than two newlines collapsed, trimmed; null if empty); `cover_url` = `image.url`; `simania_rating` = `rating` rounded to 2 decimals (Hardcover and Simania both rate 0 to 5); `simania_rating_count` = `ratings_count`; `translator`, `series`, `category` null; `details_at` now. Refresh these fields from Hardcover when `details_at` is at least 30 days old. The work row is upserted exactly as the resolver upserts an accepted Hardcover book. Since the edition has the work's `work_id`, the shelf trigger's same-work rule already prevents shelving both a Hebrew and an English edition of one work.
 
