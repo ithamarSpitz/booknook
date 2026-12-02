@@ -47,6 +47,36 @@ function normWords(title: string): string[] {
   return words.length > 1 && ARTICLE.test(words[0]) ? words.slice(1) : words;
 }
 
+const NON_ASCII_LATIN = /[À-ɏḀ-ỿ]/;
+
+/** Same tokenisation as `normWords`, but NFC and diacritics kept. */
+function rawWordsDiacritic(title: string): string[] {
+  return String(title ?? "")
+    .replace(/\u05be/g, " ")
+    .normalize("NFC")
+    .replace(/[\u0591-\u05c7]/g, "")
+    .replace(/&/g, " and ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .split(" ")
+    .filter(Boolean);
+}
+
+function diacWords(title: string): string[] {
+  const words = rawWordsDiacritic(title).map((w) => w.toLowerCase());
+  return words.length > 1 && ARTICLE.test(words[0]) ? words.slice(1) : words;
+}
+
+function remainderHasNonAsciiLatin(words: string[]): boolean {
+  return words.some((w) => NON_ASCII_LATIN.test(w));
+}
+
+/** When exactly one remainder side carries non-ASCII Latin, do not block. */
+function singleSidedNonLatinRemainder(a: string[], b: string[]): boolean {
+  const left = remainderHasNonAsciiLatin(a);
+  const right = remainderHasNonAsciiLatin(b);
+  return left !== right;
+}
+
 function norm(title: string): string {
   return normalize(String(title ?? "").replace(/&/g, " and "));
 }
@@ -419,6 +449,14 @@ function sharedPrefixConflict(a: string, b: string): boolean {
   if (sa === sb) return false;
   if (similarity(ra.join(" "), rb.join(" ")) >= 0.6) return false;
   if (spellingVariant(ra, rb)) return false;
+  const da = diacWords(a.replace(/['’ʼ]/g, ""));
+  const db = diacWords(b.replace(/['’ʼ]/g, ""));
+  if (
+    da.length === wa.length && db.length === wb.length &&
+    singleSidedNonLatinRemainder(da.slice(k), db.slice(k))
+  ) {
+    return false;
+  }
   // The same number written two ways ("two" / "2") is not a different work.
   if (ra.every(numberLike) && rb.every(numberLike)) {
     const va = numberValues(ra);
@@ -500,6 +538,14 @@ function sharedSuffixConflict(a: string, b: string): boolean {
   const sa = ha.join(" ");
   const sb = hb.join(" ");
   if (sa.replace(/s$/, "") === sb.replace(/s$/, "")) return false;
+  const da = diacWords(a);
+  const db = diacWords(b);
+  if (
+    da.length === wa.length && db.length === wb.length &&
+    singleSidedNonLatinRemainder(da.slice(0, -k), db.slice(0, -k))
+  ) {
+    return false;
+  }
   return !spellingVariant(ha, hb) && similarity(sa, sb) < 0.6;
 }
 
