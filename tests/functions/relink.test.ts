@@ -476,7 +476,8 @@ Deno.test("live brake exits nine without applying rows for drift, unlink rate, a
 
 Deno.test("hardcover headroom stops before the next work with exit four", async () => {
   let matches = 0;
-  const remaining = [1500, 1499];
+  let worksProcessed: number | null = null;
+  let stopped: number | null = null;
   const code = await main(["--mode", "dry", "--out", "unused"], {
     openProdDb: () => Promise.resolve(fakeSql()),
     loadWorks: () =>
@@ -487,11 +488,17 @@ Deno.test("hardcover headroom stops before the next work with exit four", async 
       return Promise.resolve(noMatch());
     }) as RunDeps["matchWork"],
     audit: () => Promise.resolve({ reasons: [] }),
-    hardcoverRemaining: () => Promise.resolve(remaining.shift() ?? null),
-    writeArtifacts: () => Promise.resolve(),
+    hardcoverRemaining: () => Promise.resolve(1499),
+    writeArtifacts: (_dir, result) => {
+      worksProcessed = result.report.works_processed;
+      stopped = result.report.stopped;
+      return Promise.resolve();
+    },
   });
   assertEquals(code, 4);
-  assertEquals(matches, 1);
+  assertEquals(matches, 0);
+  assertEquals(worksProcessed, 0);
+  assertEquals(stopped, 4);
 });
 
 Deno.test("applyRow writes update, audit, and state together and unlinks without delete", async () => {

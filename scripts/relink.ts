@@ -50,11 +50,14 @@ import { serviceCatalogDb } from "./recheck-links.ts";
 import {
   brakeReason,
   buildRelinkPlan,
+  createRelinkBudgetTracker,
+  type RelinkBudgetTracker,
   type RelinkPlanResult,
   type RelinkPlanRow,
   type RelinkWork,
   UNLINK_RULES,
 } from "./lib/relink-plan.ts";
+import { classifyUrl } from "./lib/provider-stats.ts";
 
 const USAGE =
   "Usage: relink:run [--mode dry|live] [--out <dir>] [--dry-artifact <path>] [--min-hardcover <n>] [--page-cap <n>] [--limit <n>] [--incremental|--no-incremental]";
@@ -109,6 +112,7 @@ export interface RunDeps {
     }
   >;
   hardcoverRemaining?: () => Promise<number | null>;
+  hardcoverBudgetTracker?: RelinkBudgetTracker;
   writeArtifacts: (dir: string, result: RelinkPlanResult) => Promise<void>;
   readArtifact: (path: string) => Promise<Artifact>;
   applyRow: (sql: Sql, row: RelinkPlanRow, matchedAt: Date) => Promise<void>;
@@ -423,12 +427,35 @@ async function connectLive(
   });
 }
 
+const HARDCOVER_DAILY_REMAINING_HEADER = "x-ratelimit-daily-remaining";
+
+export function wrapFetchForHardcoverBudget(
+  fetchImpl: typeof fetch,
+  tracker: RelinkBudgetTracker,
+): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await fetchImpl(input, init);
+    if (classifyUrl(input) === "hardcover") {
+      const raw = response.headers.get(HARDCOVER_DAILY_REMAINING_HEADER);
+      if (raw !== null && /^-?\d+$/.test(raw.trim())) {
+        const remaining = Number(raw);
+        if (Number.isSafeInteger(remaining)) {
+          tracker.noteHardcoverHeader(remaining);
+        }
+      }
+    }
+    return response;
+  }) as typeof fetch;
+}
+
 export function artifactFiles(
   result: RelinkPlanResult,
-): { "plan.jsonl": string; "report.json": string } {
+): { "plan.jsonl": string; "report.json": string; "skips.jsonl": string } {
   const jsonl = result.rows.map((row) => JSON.stringify(row)).join("\n");
+  const skips = result.skips.map((row) => JSON.stringify(row)).join("\n");
   return {
     "plan.jsonl": jsonl ? `${jsonl}\n` : "",
+    "skips.jsonl": skips ? `${skips}\n` : "",
     "report.json": `${JSON.stringify(result.report, null, 2)}\n`,
   };
 }
@@ -440,6 +467,7 @@ async function writeArtifacts(
   await Deno.mkdir(dir, { recursive: true });
   const files = artifactFiles(result);
   await Deno.writeTextFile(`${dir}/plan.jsonl`, files["plan.jsonl"]);
+  await Deno.writeTextFile(`${dir}/skips.jsonl`, files["skips.jsonl"]);
   await Deno.writeTextFile(`${dir}/report.json`, files["report.json"]);
 }
 
@@ -609,13 +637,24 @@ export async function main(
   const providerSession = statsSession();
   const providerCacheDir = resolveCacheDir([], deps.env);
   const cacheStats = newStats();
-  globalThis.fetch = providerSession.wrap(
+  const budgetTracker = deps.hardcoverBudgetTracker ??
+    (deps.hardcoverRemaining !== undefined
+      ? createRelinkBudgetTracker(
+        options.minHardcover,
+        deps.hardcoverRemaining,
+      )
+      : null);
+  let wrappedFetch = providerSession.wrap(
     originalFetch,
     providerCacheDir
       ? (inner) =>
         cachedFetch(inner, { dir: providerCacheDir, stats: cacheStats })
       : undefined,
   );
+  if (budgetTracker) {
+    wrappedFetch = wrapFetchForHardcoverBudget(wrappedFetch, budgetTracker);
+  }
+  globalThis.fetch = wrappedFetch;
   try {
     sql = options.mode === "dry"
       ? await deps.openProdDb({ readOnly: true })
@@ -648,7 +687,12 @@ export async function main(
       minHardcover: options.minHardcover,
       currentLinks:
         (works as RelinkWork[] & { currentLinks?: number }).currentLinks,
-      hardcoverRemaining: deps.hardcoverRemaining,
+      budget: budgetTracker
+        ? {
+          beforeWork: () => budgetTracker.beforeWork(),
+          recordWorkProcessed: () => budgetTracker.recordWorkProcessed(),
+        }
+        : undefined,
       match: async (work) => {
         const assembled = deps.matchDeps
           ? await deps.matchDeps(sql!, work, options)
@@ -683,7 +727,16 @@ export async function main(
       : "matcher_version";
     if (reason) {
       deps.error(JSON.stringify({ brake: reason }));
+      const braked = {
+        ...artifactResult,
+        report: { ...artifactResult.report, stopped: EXIT_BRAKE },
+        stopped: EXIT_BRAKE,
+      };
+      await deps.writeArtifacts(out, braked);
       return EXIT_BRAKE;
+    }
+    if (budgetTracker) {
+      await budgetTracker.probeBeforeLiveWrites();
     }
     const stateWritten = new Set<string>();
     for (const row of result.rows) {
