@@ -9,7 +9,6 @@ depends_on: []
 allowed_paths:
   - scripts/lib/title-rules.ts
   - scripts/rematch-cached.ts
-  - scripts/measure-links.ts
   - tests/functions/title-rules-s65.test.ts
   - tests/functions/rematch-s65.test.ts
   - tests/functions/title-rules-guard.test.ts
@@ -77,13 +76,13 @@ Fixtures are invented. `python3 /home/ubuntu/operator/s55-check-diff.py` must ex
 - **If author_books proposes:** that is the work's proposal (via `author_books`), after the same author check, the duplicate guard and `nliEnglishMismatch` as today.
 - **If it doesn't:** the skip reason and its priority are unchanged (`dictionary_unconfirmed` still outranks `author_mismatch`).
 
-### Part 2: skeleton author on the searched names (`scripts/measure-links.ts`, `scripts/rematch-cached.ts`)
+### Part 2: skeleton author on the searched names (`scripts/rematch-cached.ts` only)
 
-- **Return field:**
-  - With `withBook`, `decideMissedTranslation` returns `names: string[]` (the Hebrew names it actually searched with, from `hebrewNames`, `hebrewAuthor` or NLI) **always**, not only when NLI-derived.
-  - `nliDerived` stays as today.
-  - This is additive, and measure's classes and output are unchanged.
-- **Author check:** in rematch's author_books author check **only**, the candidate also passes when `authorVariants(edition.author)` has a variant `v` and `decision.names` has a name `n` with `sameAuthorSkeleton(v, n)` (`scripts/lib/nli-names.ts`).
+Operator ruling (2026-12-02), quoted: "option 2, no existing-test edits. The decision's public shape stays as S64 (names only when nliDerived). Rematch obtains the searched names itself: it wraps the `hebrewNames`/`hebrewAuthor` providers it passes into decideMissedTranslation with a per-work recorder, and uses (recorded names ∪ decision.names when nliDerived) for the skeleton check. … Measure is untouched by part 2."
+
+- **No change to `decideMissedTranslation` or `scripts/measure-links.ts`.** Its return shape stays exactly as S64: `names` and `nliDerived` only when NLI-derived.
+- **Recorder:** in rematch's author_books block, a per-work array `searched: string[]`. The `hebrewNames` provider (and `hebrewAuthor`, if passed) that rematch hands to `decideMissedTranslation` is wrapped so that every name list it returns is appended to `searched`. The returned value is unchanged.
+- **Author check:** in rematch's author_books author check **only**, the candidate also passes when `authorVariants(edition.author)` has a variant `v`, and `searched ∪ (decision.nliDerived ? decision.names : [])` has a name `n`, with `sameAuthorSkeleton(v, n)` (`scripts/lib/nli-names.ts`).
   - Nothing else changes: no sound threshold change, and no change to the forward, reverse or dictionary routes' author checks.
   - `authorAgreesWithWork` itself and `link-audit` are unchanged.
 - **Existing behaviour stays:** the S64 rule (NLI-derived names join knownNames) remains.
@@ -111,7 +110,7 @@ Operator (2026-12-02), quoted: "The named test change (calls === 2 → dictionar
     - the same through an NLI-derived name;
     - an edition author **not** skeleton-equal to any searched name, and failing today's check → `author_mismatch`;
     - the forward-route author check is unchanged for the same names;
-    - `decideMissedTranslation` returns `names` for a DB-derived decision, with measure output unchanged.
+    - the recorder: a DB-derived name returned by the wrapped `hebrewNames` is the one the skeleton check uses; `decideMissedTranslation`'s return value is unchanged (no `names` on a DB-derived decision).
 
 All other existing tests pass unedited.
 
@@ -121,7 +120,7 @@ All other existing tests pass unedited.
 - **Rematch section:**
   - author_books is no longer vetoed by an unconfirmed dictionary pick;
   - the skeleton author acceptance on the searched names;
-  - `names` is always returned with `withBook`.
+  - the searched-name recorder (measure unchanged).
 
 # Acceptance criteria
 
