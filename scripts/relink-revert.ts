@@ -16,6 +16,7 @@ export interface LinkChange {
   work_id_after: string | null;
   status_before: ResolveStatus;
   status_after: ResolveStatus;
+  evidence?: Record<string, unknown>;
   matcher_version: number;
   created_at: string;
 }
@@ -56,7 +57,7 @@ export function parseArgs(
 export function loadChanges(sql: Sql, runId: string): Promise<LinkChange[]> {
   return sql<LinkChange[]>`
     select id, simania_id, work_id_before, work_id_after, status_before,
-      status_after, matcher_version, created_at
+      status_after, evidence, matcher_version, created_at
     from public.link_changes
     where run_id = ${runId}
     order by created_at desc, id desc
@@ -79,16 +80,35 @@ export async function applyChanges(
 ): Promise<void> {
   await sql.begin(async (tx) => {
     for (const row of rows) {
-      const updated = await tx`
-        update public.editions set work_id = ${row.work_id_before},
-          resolve_status = ${row.status_before}, resolved_at = now()
-        where simania_id = ${row.simania_id}
-          and work_id is not distinct from ${row.work_id_after}
-          and resolve_status = ${row.status_after}
+      const hasResolvedAtBefore = Object.hasOwn(
+        row.evidence ?? {},
+        "resolved_at_before",
+      );
+      const recordedResolvedAt = row.evidence?.resolved_at_before;
+      const restoreResolvedAt: string | null = hasResolvedAtBefore &&
+          typeof recordedResolvedAt === "string"
+        ? recordedResolvedAt
+        : null;
+      const updated = await tx<
+        Array<{ resolved_at_before: string | Date | null }>
+      >`
+        update public.editions as e set work_id = ${row.work_id_before},
+          resolve_status = ${row.status_before},
+          resolved_at = case when ${hasResolvedAtBefore}
+            then ${restoreResolvedAt} else now() end
+        from (
+          select simania_id, resolved_at from public.editions
+          where simania_id = ${row.simania_id}
+        ) as old
+        where e.simania_id = old.simania_id
+          and e.work_id is not distinct from ${row.work_id_after}
+          and e.resolve_status = ${row.status_after}
+        returning old.resolved_at as resolved_at_before
       `;
       if (updated.count !== 1) {
         throw new Error(`stale revert row for edition ${row.simania_id}`);
       }
+      const resolvedAtBefore = updated[0]?.resolved_at_before;
       await tx`
         insert into public.link_changes (
           simania_id, work_id_before, work_id_after, status_before, status_after,
@@ -97,7 +117,14 @@ export async function applyChanges(
           ${row.simania_id}, ${row.work_id_after}, ${row.work_id_before},
           ${row.status_after}, ${row.status_before}, ${inverseAction(row)},
           ${`revert:${runId}`}, null, ${
-        tx.json({ reverted_change_id: row.id })
+        tx.json({
+          reverted_change_id: row.id,
+          resolved_at_before: resolvedAtBefore instanceof Date
+            ? resolvedAtBefore.toISOString()
+            : typeof resolvedAtBefore === "string"
+            ? resolvedAtBefore
+            : null,
+        })
       },
           ${row.matcher_version}, ${revertRunId}
         )

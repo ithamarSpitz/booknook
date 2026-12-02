@@ -549,16 +549,32 @@ export async function applyRow(
   matchedAt: Date,
 ): Promise<void> {
   await sql.begin(async (tx) => {
-    const updated = await tx`
-      update public.editions set work_id = ${row.work_id_after},
+    const updated = await tx<
+      Array<{ resolved_at_before: string | Date | null }>
+    >`
+      update public.editions as e set work_id = ${row.work_id_after},
         resolve_status = ${row.status_after}, resolved_at = ${matchedAt}
-      where simania_id = ${row.simania_id}
-        and work_id is not distinct from ${row.work_id_before}
-        and resolve_status = ${row.status_before}
+      from (
+        select simania_id, resolved_at from public.editions
+        where simania_id = ${row.simania_id}
+      ) as old
+      where e.simania_id = old.simania_id
+        and e.work_id is not distinct from ${row.work_id_before}
+        and e.resolve_status = ${row.status_before}
+      returning old.resolved_at as resolved_at_before
     `;
     if (updated.count !== 1) {
       throw new Error(`stale relink row for edition ${row.simania_id}`);
     }
+    const resolvedAtBefore = updated[0]?.resolved_at_before;
+    const evidence = {
+      ...row.evidence,
+      resolved_at_before: resolvedAtBefore instanceof Date
+        ? resolvedAtBefore.toISOString()
+        : typeof resolvedAtBefore === "string"
+        ? resolvedAtBefore
+        : null,
+    };
     await tx`
       insert into public.link_changes (
         simania_id, work_id_before, work_id_after, status_before, status_after,
@@ -567,7 +583,7 @@ export async function applyRow(
         ${row.simania_id}, ${row.work_id_before}, ${row.work_id_after},
         ${row.status_before}, ${row.status_after}, ${row.action}, ${row.rule},
         ${row.route}, ${
-      tx.json(row.evidence as never)
+      tx.json(evidence as never)
     }, ${row.matcher_version}, ${row.run_id}
       )
     `;
