@@ -44,6 +44,8 @@ Operator decision (2026-12-02), quoted: "Check every place the app reads that st
 
 These are app changes. They reach users only when the user merges to main and deploys.
 
+Operator decision on DB credentials (2026-12-02), quoted: "Dry mode opens the DB only through `openProdDb({ readOnly: true })` (a read-only transaction, as measure does). A test asserts that dry never requests a writable connection. Live mode connects only with a dedicated env pair (e.g. `RELINK_DB_USER` / `RELINK_DB_PASSWORD`, for the relink_job role). It must refuse (exit 2, before connecting) if those are absent. Never the admin `TORIMITOR_DB_PASSWORD`. relink.yml (dry) may keep the existing secret for now, since dry is read-only by construction. Add a comment that it moves to the read-only role once the user sets its password."
+
 ## HARD RULE (acceptance criterion)
 
 No specific book may appear in code, tests or config:
@@ -68,6 +70,7 @@ No specific book may appear in code, tests or config:
    - **Live is impossible in this workflow:** no `RELINK_MODE` and no `--mode live` anywhere in the file. The live job is a later, user-approved change.
    - **Artifact:** it uploads the run's dir (plan + report), with 30 days' retention.
    - **Limits:** `timeout-minutes: 340`, and the `--min-hardcover 1500` headroom.
+   - **DB secret:** dry may keep the existing DB secret for now, since it is read-only by construction (`openProdDb({ readOnly: true })`). Add a YAML comment next to it saying it moves to the read-only role once the user sets that role's password.
    - **Note:** a `schedule` trigger only runs from the default branch, so nothing runs until the user merges.
 
 ## Tests
@@ -77,7 +80,7 @@ No specific book may appear in code, tests or config:
   - `link-edition` refuses to change an `unlinked` edition;
   - recommendations treat it as having no work.
 - **Web:** a card with `resolve_status: "unlinked"` and `work_id: null` renders like a no-work card; an unknown status string doesn't throw.
-- **Workflow:** a static check that `relink.yml` contains no `RELINK_MODE` and no `--mode live`.
+- **Workflow:** a static check that `relink.yml` contains no `RELINK_MODE`, no `RELINK_DB_` and no `--mode live`, and has the read-only-role comment.
 
 All existing tests pass unedited.
 

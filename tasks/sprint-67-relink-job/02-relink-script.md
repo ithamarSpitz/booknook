@@ -37,6 +37,8 @@ Operator decisions (2026-12-02), quoted:
 - "Report rows are counts per rule, route and action, plus strict before/after. Any per-book detail stays in the artifact for audit, not in anything the user is asked to approve."
 - "Hardcover quota sharing: the job and the live app share one key. Give the job a budget slice that leaves the app a fixed daily headroom."
 
+Operator decision on DB credentials (2026-12-02), quoted: "Dry mode opens the DB only through `openProdDb({ readOnly: true })` (a read-only transaction, as measure does). A test asserts that dry never requests a writable connection. Live mode connects only with a dedicated env pair (e.g. `RELINK_DB_USER` / `RELINK_DB_PASSWORD`, for the relink_job role). It must refuse (exit 2, before connecting) if those are absent. Never the admin `TORIMITOR_DB_PASSWORD`. relink.yml (dry) may keep the existing secret for now, since dry is read-only by construction. Add a comment that it moves to the read-only role once the user sets its password."
+
 ## HARD RULE (acceptance criterion)
 
 No specific book may appear in code, tests or config:
@@ -59,7 +61,10 @@ Tests never call providers or a DB: everything is injected.
      - `--out <dir>` (artifact dir, default under the runs dir);
      - `--dry-artifact <path>` (required for live: the last dry run's plan);
      - `--min-hardcover <n>` (app headroom, default 1500), `--page-cap`, `--limit`, `--incremental` (default on: process a work when `work_match_state.matcher_version < MATCHER_VERSION`, or `matched_at` is older than 30 days, or it has no state).
-   - **Live** also requires the env `RELINK_MODE=live`. Otherwise the run exits 2 before any DB connection with write rights.
+   - **DB credentials (decision above):**
+     - **dry:** the DB is opened ONLY via `openProdDb({ readOnly: true })`, a read-only transaction, as measure does;
+     - **live:** connects ONLY with `RELINK_DB_USER` / `RELINK_DB_PASSWORD` (the relink_job role), never `TORIMITOR_DB_PASSWORD` or any admin fallback.
+   - **Live refusal:** live also requires the env `RELINK_MODE=live`. Without it, or without both `RELINK_DB_*` vars, the run exits 2 before any connection is opened.
    - **Per work:**
      - **unlinked works:** call `matchWork`; a proposal becomes a `link` plan row with rule `match:<via>` and route `MatchResult.route`.
      - **linked works:** run the audit classifier on each linked edition. **Only the unlink rules approved by name** in the config constant `UNLINK_RULES` (empty by default) produce an `unlink` row with rule `audit:<reason>`. An unlink plus a new proposal for the same work in the same run is a `relink`.
@@ -92,6 +97,9 @@ Tests never call providers or a DB: everything is injected.
 - **Duplicates:** two works proposing one edition → neither is linked, and the reason is counted.
 - **Live refusals:**
   - without `RELINK_MODE=live` → exit 2, and no connection opened;
+  - live without `RELINK_DB_USER`/`RELINK_DB_PASSWORD` → exit 2, and no connection opened, even when `TORIMITOR_DB_PASSWORD` is set;
+  - live connects with the `RELINK_DB_*` credentials only (the stubbed connect receives those, never the admin password);
+  - **dry never requests a writable connection:** the stubbed `openProdDb` is called only with `readOnly: true`, and no other connect path is used;
   - brake: link count +6% vs the dry artifact → exit 9, zero writes;
   - unlinks above 1% of links → exit 9;
   - different `matcher_version` → exit 9.
