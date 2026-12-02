@@ -90,7 +90,9 @@ export function createHandler(overrides: Partial<FunctionDeps> = {}) {
           suppliedProviders(suppliedSimania(input.simania)),
         );
         try {
-          edition = await deps.ensureResolved(catalogDb, edition);
+          if (edition.resolve_status !== "unlinked") {
+            edition = await deps.ensureResolved(catalogDb, edition);
+          }
         } catch (error) {
           console.error(
             "Book resolution failed; shelving unresolved edition.",

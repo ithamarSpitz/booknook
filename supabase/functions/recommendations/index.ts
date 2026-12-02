@@ -187,6 +187,7 @@ function notFoundRetryDue(
 function editionNeedsSelfHeal(edition: EditionRow, now: Date): boolean {
   if (edition.simania_id < 0) return false;
   if (edition.work_id !== null) return false;
+  if (edition.resolve_status === "unlinked") return false;
   if (edition.resolve_status === "pending") return true;
   if (edition.resolve_status === "not_found") {
     return notFoundRetryDue(edition.resolved_at, now);

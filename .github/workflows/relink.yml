@@ -1,0 +1,43 @@
+# Weekly dry relink plan on GitHub runners. Never writes production rows or applies live mode.
+# Secrets: TORIMITOR_DB_PASSWORD, HARDCOVER_API_KEY, NLI_API_KEY.
+name: Relink dry
+
+on:
+  schedule:
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  relink:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Write env file
+        env:
+          # Moves to the read-only role once that role's password is set.
+          DB: ${{ secrets.TORIMITOR_DB_PASSWORD }}
+          HC: ${{ secrets.HARDCOVER_API_KEY }}
+          NLI: ${{ secrets.NLI_API_KEY }}
+        run: |
+          printf 'TORIMITOR_DB_PASSWORD=%s\nHARDCOVER_API_KEY=%s\nNLI_API_KEY=%s\n' "$DB" "$HC" "$NLI" > "$RUNNER_TEMP/booknook.env"
+          echo "BOOKNOOK_ENV_FILE=$RUNNER_TEMP/booknook.env" >> "$GITHUB_ENV"
+      - name: Relink dry run
+        run: |
+          set +e
+          npm run relink:run -- --mode dry --min-hardcover 1500 --out "${{ runner.temp }}/relink-out"
+          code=$?
+          [ "$code" -eq 4 ] && code=0
+          exit "$code"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: relink-dry
+          path: ${{ runner.temp }}/relink-out
+          retention-days: 30

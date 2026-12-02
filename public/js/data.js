@@ -108,6 +108,11 @@ export async function setGenrePreference(client, genreKey, genre, state) {
   if (error) throw error;
 }
 
+/** True only while a shelved book is still resolving to a work (`pending`, null work). */
+export function editionAwaitingResolve(book) {
+  return book.work_id == null && book.resolve_status === "pending";
+}
+
 /** @param {Record<string, unknown>} row */
 export function rowToBookCard(row) {
   const rawEdition = row.editions ?? row.edition ?? {};
