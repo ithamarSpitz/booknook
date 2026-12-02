@@ -19,7 +19,8 @@ export type ResolveStatus =
   | "nli_author"
   | "omnibus"
   | "series"
-  | "dictionary";
+  | "dictionary"
+  | "unlinked";
 
 export interface AuthorNameRow {
   author_id: string;
