@@ -32,7 +32,7 @@ import { hebrewAuthorBySound } from "../supabase/functions/_shared/author-sound.
 import { sqlAuthorStore } from "./lib/author-store.ts";
 import { pickByDictionary } from "./lib/dictionary.ts";
 import { hardcoverDailyRemaining } from "./lib/hardcover-budget.ts";
-import { openProdDb, prodDbConfig } from "./lib/prod-db.ts";
+import { openProdDb, prodDbConfig, readEnvFile } from "./lib/prod-db.ts";
 import { confirmCandidate, findCandidates } from "./lib/rematch.ts";
 import {
   createNliAuthorMemo,
@@ -67,6 +67,12 @@ export const EXIT_BRAKE = 9;
 
 type EnvReader = { get(name: string): string | undefined };
 
+type LiveCredentials = {
+  user: string;
+  password: string;
+  host?: string;
+};
+
 export interface RelinkOptions {
   mode: "dry" | "live";
   out: string | null;
@@ -87,9 +93,8 @@ export interface RunDeps {
   now: () => Date;
   runId: () => string;
   openProdDb: typeof openProdDb;
-  connectLive: (
-    credentials: { user: string; password: string },
-  ) => Promise<Sql>;
+  readEnvFile: typeof readEnvFile;
+  connectLive: (credentials: LiveCredentials) => Promise<Sql>;
   loadWorks: (
     sql: Sql,
     limit: number | null,
@@ -415,10 +420,12 @@ async function defaultMatchDeps(
 }
 
 async function connectLive(
-  credentials: { user: string; password: string },
+  credentials: LiveCredentials,
 ): Promise<Sql> {
   return postgres({
-    ...prodDbConfig(Deno.env.get("TORIMITOR_DB_HOST")?.trim()),
+    ...prodDbConfig(
+      credentials.host?.trim() || Deno.env.get("TORIMITOR_DB_HOST")?.trim(),
+    ),
     user: credentials.user,
     password: credentials.password,
     ssl: "require",
@@ -555,6 +562,7 @@ export const runDefaults: RunDeps = {
   now: () => new Date(),
   runId: () => crypto.randomUUID(),
   openProdDb,
+  readEnvFile,
   connectLive,
   loadWorks,
   matchWork,
@@ -616,17 +624,39 @@ export async function main(
     deps.error(USAGE);
     return EXIT_REFUSED;
   }
-  let credentials: { user: string; password: string } | null = null;
+  let credentials: LiveCredentials | null = null;
   if (options.mode === "live") {
-    const user = deps.env.get("RELINK_DB_USER")?.trim();
-    const password = deps.env.get("RELINK_DB_PASSWORD")?.trim();
-    if (deps.env.get("RELINK_MODE") !== "live" || !user || !password) {
+    if (deps.env.get("RELINK_MODE") !== "live") {
       deps.error(
         "Live relink requires RELINK_MODE=live, RELINK_DB_USER and RELINK_DB_PASSWORD.",
       );
       return EXIT_REFUSED;
     }
-    credentials = { user, password };
+
+    const envUser = deps.env.get("RELINK_DB_USER")?.trim();
+    const envPassword = deps.env.get("RELINK_DB_PASSWORD")?.trim();
+    const envHost = deps.env.get("TORIMITOR_DB_HOST")?.trim();
+    let fileValues: Record<string, string> = {};
+    const envFile = deps.env.get("BOOKNOOK_ENV_FILE")?.trim();
+    if ((!envUser || !envPassword || !envHost) && envFile) {
+      try {
+        fileValues = deps.readEnvFile(envFile);
+      } catch {
+        deps.error("BOOKNOOK_ENV_FILE could not be read.");
+        return EXIT_REFUSED;
+      }
+    }
+
+    const user = envUser || fileValues.RELINK_DB_USER?.trim();
+    const password = envPassword || fileValues.RELINK_DB_PASSWORD?.trim();
+    const host = envHost || fileValues.TORIMITOR_DB_HOST?.trim();
+    if (!user || !password || user === prodDbConfig().user) {
+      deps.error(
+        "Live relink requires dedicated RELINK_DB_USER and RELINK_DB_PASSWORD credentials.",
+      );
+      return EXIT_REFUSED;
+    }
+    credentials = host ? { user, password, host } : { user, password };
   }
 
   const now = deps.now();
