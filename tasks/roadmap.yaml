@@ -2094,3 +2094,10 @@ sprints:
         stage: 2
         depends_on:
         - S64-T1
+  S65-rules:
+    name: Language gate for shared_prefix/suffix, no dictionary veto on author_books, skeleton author on searched names
+    tasks:
+      S65-T1:
+        file: tasks/sprint-65-rules/01-lang-dict-author.md
+        stage: 1
+        depends_on: []
