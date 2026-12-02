@@ -549,6 +549,27 @@ export async function applyRow(
   matchedAt: Date,
 ): Promise<void> {
   await sql.begin(async (tx) => {
+    if (row.existed === false) {
+      if (!row.edition) {
+        throw new Error(`missing edition for relink row ${row.simania_id}`);
+      }
+      const edition = row.edition;
+      await tx`
+        insert into public.editions (
+          simania_id, resolve_status, title, author, translator, publisher,
+          series, category, year, pages, description, cover_url,
+          simania_rating, simania_rating_count, details_at
+        ) values (
+          ${edition.simania_id}, 'pending', ${edition.title}, ${edition.author},
+          ${edition.translator}, ${edition.publisher}, ${edition.series},
+          ${edition.category}, ${edition.year}, ${edition.pages},
+          ${edition.description}, ${edition.cover_url},
+          ${edition.simania_rating}, ${edition.simania_rating_count},
+          ${edition.details_at}
+        )
+        on conflict (simania_id) do nothing
+      `;
+    }
     const updated = await tx<
       Array<{ resolved_at_before: string | Date | null }>
     >`
@@ -569,6 +590,7 @@ export async function applyRow(
     const resolvedAtBefore = updated[0]?.resolved_at_before;
     const evidence = {
       ...row.evidence,
+      ...(row.existed === false ? { edition_inserted: true } : {}),
       resolved_at_before: resolvedAtBefore instanceof Date
         ? resolvedAtBefore.toISOString()
         : typeof resolvedAtBefore === "string"

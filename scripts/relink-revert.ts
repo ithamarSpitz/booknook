@@ -80,6 +80,7 @@ export async function applyChanges(
 ): Promise<void> {
   await sql.begin(async (tx) => {
     for (const row of rows) {
+      const editionInserted = row.evidence?.edition_inserted === true;
       const hasResolvedAtBefore = Object.hasOwn(
         row.evidence ?? {},
         "resolved_at_before",
@@ -89,11 +90,15 @@ export async function applyChanges(
           typeof recordedResolvedAt === "string"
         ? recordedResolvedAt
         : null;
+      const workIdAfter = editionInserted ? null : row.work_id_before;
+      const statusAfter: ResolveStatus = editionInserted
+        ? "unlinked"
+        : row.status_before;
       const updated = await tx<
         Array<{ resolved_at_before: string | Date | null }>
       >`
-        update public.editions as e set work_id = ${row.work_id_before},
-          resolve_status = ${row.status_before},
+        update public.editions as e set work_id = ${workIdAfter},
+          resolve_status = ${statusAfter},
           resolved_at = case when ${hasResolvedAtBefore}
             then ${restoreResolvedAt} else now() end
         from (
@@ -114,8 +119,8 @@ export async function applyChanges(
           simania_id, work_id_before, work_id_after, status_before, status_after,
           action, rule, route, evidence, matcher_version, run_id
         ) values (
-          ${row.simania_id}, ${row.work_id_after}, ${row.work_id_before},
-          ${row.status_after}, ${row.status_before}, ${inverseAction(row)},
+          ${row.simania_id}, ${row.work_id_after}, ${workIdAfter},
+          ${row.status_after}, ${statusAfter}, ${inverseAction(row)},
           ${`revert:${runId}`}, null, ${
         tx.json({
           reverted_change_id: row.id,
@@ -124,6 +129,7 @@ export async function applyChanges(
             : typeof resolvedAtBefore === "string"
             ? resolvedAtBefore
             : null,
+          ...(editionInserted ? { edition_inserted_reverted: true } : {}),
         })
       },
           ${row.matcher_version}, ${revertRunId}
