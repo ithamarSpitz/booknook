@@ -88,7 +88,9 @@ Fixtures are invented. `python3 /home/ubuntu/operator/s55-check-diff.py` must ex
   - `authorAgreesWithWork` itself and `link-audit` are unchanged.
 - **Existing behaviour stays:** the S64 rule (NLI-derived names join knownNames) remains.
 
-## Existing tests (named planner change; needs the operator's approval before the run)
+## Existing tests (named planner change, approved)
+
+Operator (2026-12-02), quoted: "The named test change (calls === 2 → dictionary-route lookups unchanged, else >= 2): approved as written." Also: "Gate issue (part 1): accepted. Those 3 were replay-blocked only by the dictionary NLI confirmation, not judged wrong, so they're intended gains. The other 17 must stay blocked"
 
 `tests/functions/title-rules-guard.test.ts`, the two tests `"dictionary proposal is unconfirmed when the NLI original is different"` / `"... missing"`:
 - They assert `calls === 2` (NLI original lookups). With part 1, author_books runs after the unconfirmed dictionary pick and may make more lookups in that harness.
