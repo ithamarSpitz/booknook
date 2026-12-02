@@ -11,6 +11,8 @@ allowed_paths:
   - public/js/add-book.js
   - public/js/recs.js
   - public/js/library.js
+  - public/js/api.js
+  - tests/web/api-call-function.test.mjs
   - public/css/add-book.css
   - supabase/functions/add-book/index.ts
   - supabase/functions/_shared/types.ts
@@ -47,6 +49,10 @@ User request (2026-12-02, via the operator, summarised faithfully): instead of t
 2. **"Move it to this shelf":** it moves the book to the target shelf, reusing moveBook / applyOptimisticBookMove from card.js/data.js with the same optimistic + rollback behaviour, and confirms quietly.
 
 No third option, and no plain error toast for this case. Hebrew labels in the app's tone. prefers-reduced-motion skips the smooth scroll and keeps the highlight. Horizontal scrolling must work in RTL.
+
+## Scope rule (explicit, after attempt 1 failed on it)
+
+**No file outside `allowed_paths` may be left in the worktree.** That includes tool artefacts such as `.playwright-mcp/`, screenshots, logs and temp files. Delete them before finishing.
 
 ## HARD RULE (acceptance criterion)
 
@@ -102,10 +108,14 @@ Tests never call providers or a real DB. No new runtime dependencies.
      - snapshot, then `applyOptimisticBookMove` (from `data.js`) to position 0, then `moveBook(client, existing.simania_id, targetShelfId, 0)`, then `notifyShelvesChanged()`;
      - on success, a quiet toast, e.g. "הספר הועבר למדף …", plus the same rating prompt rule as `card.js` (`shouldPromptRating`);
      - on failure, restore the snapshot and show the move error message.
-   - **Unknown location:** if `existing` is null or isn't found in the library state, reload the library state once via the ctx, then look up by `simania_id` and then by `work_id`. If it's still not found, show a single quiet line, e.g. "הספר כבר בספרייה שלך", and no dialog. That's the only remaining use of the old message.
+   - **Server location wins (operator, 2026-12-02, after the attempt-3 review):** when the 409 carries `existing` (simania_id + shelf_id), **use it as-is**. Navigate to `existing.shelf_id` and target `existing.simania_id`, and move that copy. Local library state is only used to wait for or locate the rendered tile, never to override the server's shelf or edition.
+   - **Unknown location:** only if `existing` is null, reload the library state once via the ctx, then look up by `simania_id` and then by `work_id`. If it's still not found, show a single quiet line, e.g. "הספר כבר בספרייה שלך", and no dialog. That's the only remaining use of the old message.
 3. **`add-book.js` `addBookToShelf`:** on a 409, keep today's pending-row removal (`removePendingAdd`), and **don't** call `ctx.showToast(addErrorMessage(err))`. Pass the error's `existing` (carried on the thrown error object from `callAuthenticatedFunction` / `callAddBook`) to the already-shelved flow. Other errors are unchanged.
 4. **`recs.js` `onPickShelf`:** on a 409 from ADD_BOOK, revert the select as today, close the card, then run the same already-shelved flow with `targetShelfId = shelfId`. Other errors are unchanged.
-5. **`library.js`:** only what's needed to expose navigation, scroll and lookup to the new module, if anything. Keep it minimal.
+5. **`public/js/api.js` `callFunction` (added after the attempt-3 review; operator, 2026-12-02):** on a non-OK response, the thrown `Error` additionally carries `err.status = res.status` and, when the parsed body has an `existing` field, `err.existing = json.existing`. The message is unchanged, and success is unchanged. **No other behaviour change.**
+   - **Why:** the recs/genre path calls ADD_BOOK through `api.callFunction`, which today discards the status and `existing`. So that path can't tell a 409 from other errors or use the server's location.
+   - **Test:** `tests/web/api-call-function.test.mjs` with a stubbed fetch: a 409 with `existing` → the thrown error has `status: 409` and the same `existing`; a 500 → `status: 500` and no `existing`; success returns the json as today.
+6. **`library.js`:** only what's needed to expose navigation, scroll and lookup to the new module, if anything. Keep it minimal.
 
 ## Existing tests (named planner changes, approved by the operator 2026-12-02)
 
@@ -128,6 +138,8 @@ Any other existing-test failure: STOP and report.
   - **Same shelf:** no dialog, and "show me" runs directly.
   - **Existing not found** after a reload → the quiet line only.
   - **The 409 path in both `addBookToShelf` and the recs `onPickShelf`** no longer shows the old toast (or the English server message), and opens the flow.
+- **Server location wins:** a 409 whose `existing.shelf_id` differs from where the stale local state shows the book → show and move use the server's shelf_id and simania_id.
+- **Recs path:** recs `onPickShelf` with `api.callFunction` throwing `{status: 409, existing}` → the dialog opens with that `existing`, and there's no toast.
 - **`tests/functions/add-book-existing.test.ts`:** the 409 body has `existing` for a same-edition duplicate and for a same-work duplicate (FakeDb rows), and `existing: null` when the lookup fails.
 
 ## UI harness (for the planner's browser check)
