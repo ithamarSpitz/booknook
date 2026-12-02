@@ -386,7 +386,7 @@ describe("data.js client", () => {
       ["from", "genre_recommendations"],
       ["select", `work_id, simania_id, genre_key, genre, shelf_position, position, because,
       works (hardcover_id, original_title, original_authors, hardcover_cover_url),
-      editions (title, author, cover_url)`],
+      editions (title, author, cover_url, work_id)`],
       ["order", "shelf_position"],
       ["order", "position"],
       ["from", "shelf_books"],
