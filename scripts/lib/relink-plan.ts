@@ -8,6 +8,11 @@ import type {
   EditionRow,
   ResolveStatus,
 } from "../../supabase/functions/_shared/types.ts";
+import {
+  PageBlockedError,
+  PageCapError,
+  PageErrorsError,
+} from "./page-provider.ts";
 
 export const RECHECK_AGE_DAYS = 30;
 export const UNLINK_RULES: readonly Reason[] = [];
@@ -46,6 +51,9 @@ export interface AuditDecision {
 export interface RelinkPlanReport {
   matcher_version: number;
   works_seen: number;
+  works_total: number;
+  works_processed: number;
+  stopped: number | null;
   current_links: number;
   skipped: Record<string, number>;
   counts: Array<
@@ -54,11 +62,83 @@ export interface RelinkPlanReport {
   provider_stats: Record<string, unknown>;
 }
 
+export interface RelinkSkipRow {
+  work_id: string;
+  reason: string;
+  evidence: string | null;
+  route: string | null;
+  run_id: string;
+}
+
 export interface RelinkPlanResult {
   rows: RelinkPlanRow[];
   report: RelinkPlanReport;
+  skips: RelinkSkipRow[];
   processed_work_ids: string[];
   stopped: number | null;
+}
+
+export interface RelinkBudgetControl {
+  beforeWork: () => Promise<boolean>;
+  recordWorkProcessed: () => void;
+}
+
+export interface RelinkBudgetTracker extends RelinkBudgetControl {
+  readonly remaining: number | null;
+  readonly probes: number;
+  noteHardcoverHeader: (remaining: number) => void;
+  probeBeforeLiveWrites: () => Promise<void>;
+}
+
+export function createRelinkBudgetTracker(
+  minHardcover: number,
+  probe: () => Promise<number | null>,
+): RelinkBudgetTracker {
+  let remaining: number | null = null;
+  let started = false;
+  let processedSinceProbe = 0;
+  let freshSinceProbe = false;
+  let probes = 0;
+
+  const startWindow = () => {
+    processedSinceProbe = 0;
+    freshSinceProbe = false;
+  };
+
+  const runProbe = async () => {
+    probes++;
+    remaining = await probe();
+    startWindow();
+  };
+
+  return {
+    get remaining() {
+      return remaining;
+    },
+    get probes() {
+      return probes;
+    },
+    noteHardcoverHeader(value: number) {
+      remaining = value;
+      freshSinceProbe = true;
+    },
+    async beforeWork() {
+      if (!started) {
+        started = true;
+        await runProbe();
+      } else if (processedSinceProbe >= 100) {
+        if (!freshSinceProbe) await runProbe();
+        else startWindow();
+      }
+      return remaining !== null && remaining < minHardcover;
+    },
+    recordWorkProcessed() {
+      processedSinceProbe++;
+    },
+    async probeBeforeLiveWrites() {
+      await runProbe();
+    },
+  };
 }
 
 export interface RelinkPlannerDeps {
@@ -69,7 +149,7 @@ export interface RelinkPlannerDeps {
   unlinkRules?: readonly Reason[];
   minHardcover: number;
   currentLinks?: number;
-  hardcoverRemaining?: () => Promise<number | null>;
+  budget?: RelinkBudgetControl;
   match(work: RelinkWork): Promise<MatchResult>;
   audit(work: RelinkWork, edition: EditionRow): Promise<AuditDecision>;
   providerStats?: () => Record<string, unknown>;
@@ -129,6 +209,26 @@ function proposalRow(
 }
 
 /** Pure orchestration around the shared matcher/auditor. No database writes occur here. */
+function evidenceClass(
+  evidence: MatchResult["evidence"],
+): string | null {
+  if (evidence === null) return null;
+  return typeof evidence === "string" ? evidence : String(evidence);
+}
+
+function pageStop(
+  error: unknown,
+): { code: 6 | 7 | 8; reason: string } | null {
+  if (error instanceof PageBlockedError) {
+    return { code: 6, reason: "page_blocked" };
+  }
+  if (error instanceof PageCapError) return { code: 7, reason: "page_cap" };
+  if (error instanceof PageErrorsError) {
+    return { code: 8, reason: "page_errors" };
+  }
+  return null;
+}
+
 export async function buildRelinkPlan(
   works: readonly RelinkWork[],
   deps: RelinkPlannerDeps,
@@ -137,8 +237,13 @@ export async function buildRelinkPlan(
   const providerStats: Record<string, number> = {};
   const rows: RelinkPlanRow[] = [];
   const processed: string[] = [];
+  const workSkipInfo = new Map<
+    string,
+    { reason: string; evidence: string | null; route: string | null }
+  >();
   let seen = 0;
   let stopped: number | null = null;
+  let activeWorkId: string | null = null;
   const allowed = new Set(deps.unlinkRules ?? UNLINK_RULES);
   const currentLinks = deps.currentLinks ?? works.reduce(
     (sum, work) =>
@@ -146,98 +251,147 @@ export async function buildRelinkPlan(
     0,
   );
 
-  for (const work of works) {
-    seen++;
-    if (
-      !shouldProcessWork(
-        work.match_state,
-        deps.matcherVersion,
-        deps.now,
-        deps.incremental,
-      )
-    ) {
-      increment(skipped, "incremental_fresh");
-      continue;
-    }
-    if (deps.hardcoverRemaining) {
-      const remaining = await deps.hardcoverRemaining();
-      if (remaining !== null && remaining < deps.minHardcover) {
+  const noteWorkSkip = (
+    workId: string,
+    reason: string,
+    evidence: string | null,
+    route: string | null,
+  ) => {
+    workSkipInfo.set(workId, { reason, evidence, route });
+  };
+
+  try {
+    for (const work of works) {
+      activeWorkId = null;
+      seen++;
+      if (
+        !shouldProcessWork(
+          work.match_state,
+          deps.matcherVersion,
+          deps.now,
+          deps.incremental,
+        )
+      ) {
+        increment(skipped, "incremental_fresh");
+        continue;
+      }
+      if (deps.budget && await deps.budget.beforeWork()) {
         stopped = 4;
         break;
       }
-    }
 
-    processed.push(work.id);
-    const linked = work.editions.filter((edition) =>
-      edition.work_id === work.id
-    );
-    const approved: Array<
-      { edition: EditionRow; reason: Reason; evidence: Record<string, unknown> }
-    > = [];
-    for (const edition of linked) {
-      const audited = await deps.audit(work, edition);
-      const reason = audited.reasons.find((candidate) =>
-        allowed.has(candidate)
+      processed.push(work.id);
+      activeWorkId = work.id;
+      const linked = work.editions.filter((edition) =>
+        edition.work_id === work.id
       );
-      if (reason) {
-        approved.push({ edition, reason, evidence: audited.evidence ?? {} });
-      } else if (audited.reasons.length > 0) {
-        increment(skipped, "audit_not_approved");
-      }
-    }
-
-    let matched: MatchResult | null = null;
-    if (linked.length === 0 || approved.length > 0) {
-      matched = await deps.match(work);
-    }
-    const hasReplacement = matched?.proposal !== null &&
-      matched?.proposal !== undefined;
-    for (const item of approved) {
-      rows.push({
-        simania_id: item.edition.simania_id,
-        work_id_before: work.id,
-        work_id_after: null,
-        status_before: item.edition.resolve_status,
-        status_after: "unlinked",
-        action: hasReplacement ? "relink" : "unlink",
-        rule: `audit:${item.reason}`,
-        route: null,
-        evidence: item.evidence,
-        matcher_version: deps.matcherVersion,
-        run_id: deps.runId,
-      });
-    }
-    if (matched) {
-      for (const failure of matched.failures) {
-        increment(providerStats, failure.provider);
-      }
-      if (matched.proposal) {
-        if (
-          matched.proposal.edition.resolve_status === "unlinked" &&
-          work.match_state !== null &&
-          work.match_state.matcher_version >= deps.matcherVersion
-        ) {
-          increment(skipped, "unlinked_current_version");
-          continue;
+      const approved: Array<
+        {
+          edition: EditionRow;
+          reason: Reason;
+          evidence: Record<string, unknown>;
         }
-        const row = proposalRow(
-          work,
-          matched,
-          deps.matcherVersion,
-          deps.runId,
-          approved.length > 0 ? "relink" : "link",
-          approved.some((item) =>
-            item.edition.simania_id === matched.proposal?.simania_id
-          ),
+      > = [];
+      for (const edition of linked) {
+        const audited = await deps.audit(work, edition);
+        const reason = audited.reasons.find((candidate) =>
+          allowed.has(candidate)
         );
-        if (
-          row &&
-          !(row.work_id_before === row.work_id_after &&
-            row.status_before === row.status_after)
-        ) {
-          rows.push(row);
+        if (reason) {
+          approved.push({ edition, reason, evidence: audited.evidence ?? {} });
+        } else if (audited.reasons.length > 0) {
+          increment(skipped, "audit_not_approved");
+          noteWorkSkip(work.id, "audit_not_approved", null, null);
         }
-      } else increment(skipped, matched.skipped ?? "no_candidate");
+      }
+
+      let matched: MatchResult | null = null;
+      if (linked.length === 0 || approved.length > 0) {
+        matched = await deps.match(work);
+      }
+      const hasReplacement = matched?.proposal !== null &&
+        matched?.proposal !== undefined;
+      for (const item of approved) {
+        rows.push({
+          simania_id: item.edition.simania_id,
+          work_id_before: work.id,
+          work_id_after: null,
+          status_before: item.edition.resolve_status,
+          status_after: "unlinked",
+          action: hasReplacement ? "relink" : "unlink",
+          rule: `audit:${item.reason}`,
+          route: null,
+          evidence: item.evidence,
+          matcher_version: deps.matcherVersion,
+          run_id: deps.runId,
+        });
+      }
+      if (matched) {
+        for (const failure of matched.failures) {
+          increment(providerStats, failure.provider);
+        }
+        if (matched.proposal) {
+          if (
+            matched.proposal.edition.resolve_status === "unlinked" &&
+            work.match_state !== null &&
+            work.match_state.matcher_version >= deps.matcherVersion
+          ) {
+            increment(skipped, "unlinked_current_version");
+            noteWorkSkip(
+              work.id,
+              "unlinked_current_version",
+              evidenceClass(matched.evidence),
+              routeName(matched.route),
+            );
+            deps.budget?.recordWorkProcessed();
+            activeWorkId = null;
+            continue;
+          }
+          const row = proposalRow(
+            work,
+            matched,
+            deps.matcherVersion,
+            deps.runId,
+            approved.length > 0 ? "relink" : "link",
+            approved.some((item) =>
+              item.edition.simania_id === matched.proposal?.simania_id
+            ),
+          );
+          if (
+            row &&
+            !(row.work_id_before === row.work_id_after &&
+              row.status_before === row.status_after)
+          ) {
+            rows.push(row);
+          }
+        } else {
+          const reason = matched.skipped ?? "no_candidate";
+          increment(skipped, reason);
+          noteWorkSkip(
+            work.id,
+            reason,
+            evidenceClass(matched.evidence),
+            routeName(matched.route),
+          );
+        }
+      }
+      if (
+        matched === null && linked.length > 0 && approved.length === 0 &&
+        !workSkipInfo.has(work.id)
+      ) {
+        increment(skipped, "no_candidate");
+        noteWorkSkip(work.id, "no_candidate", null, null);
+      }
+      deps.budget?.recordWorkProcessed();
+      activeWorkId = null;
+    }
+  } catch (error) {
+    const stop = pageStop(error);
+    if (stop === null) throw error;
+    stopped = stop.code;
+    if (activeWorkId !== null) {
+      increment(skipped, stop.reason);
+      noteWorkSkip(activeWorkId, stop.reason, null, null);
     }
   }
 
@@ -253,6 +407,9 @@ export async function buildRelinkPlan(
       return true;
     }
     increment(skipped, "duplicate_target");
+    if (row.work_id_after !== null) {
+      noteWorkSkip(row.work_id_after, "duplicate_target", null, row.route);
+    }
     return false;
   });
   const worksWithReplacement = new Set(
@@ -283,11 +440,33 @@ export async function buildRelinkPlan(
     a.action.localeCompare(b.action)
   );
 
+  const worksWithRows = new Set(
+    guarded.map((row) => row.work_id_after ?? row.work_id_before).filter(
+      (workId): workId is string => workId !== null,
+    ),
+  );
+  const skips: RelinkSkipRow[] = [];
+  for (const workId of processed) {
+    if (worksWithRows.has(workId)) continue;
+    const info = workSkipInfo.get(workId);
+    skips.push({
+      work_id: workId,
+      reason: info?.reason ?? "no_candidate",
+      evidence: info?.evidence ?? null,
+      route: info?.route ?? null,
+      run_id: deps.runId,
+    });
+  }
+
   return {
     rows: guarded,
+    skips,
     report: {
       matcher_version: deps.matcherVersion,
       works_seen: seen,
+      works_total: works.length,
+      works_processed: processed.length,
+      stopped,
       current_links: currentLinks,
       skipped,
       counts,
