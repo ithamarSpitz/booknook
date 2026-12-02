@@ -20,7 +20,7 @@ allowed_paths:
   - public/js/add-book.js
   - .github/workflows/relink.yml
   - tests/functions/unlinked-status.test.ts
-  - tests/web/unlinked-status.test.js
+  - tests/web/unlinked-status.test.mjs
   - docs/contract.md
 context:
   - contract
