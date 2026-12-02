@@ -2158,3 +2158,10 @@ sprints:
         file: tasks/sprint-71-relink-env/01-relink-env-file.md
         stage: 1
         depends_on: []
+  S72-revert-env:
+    name: relink-revert --apply resolves its credentials like live relink (S71's resolver, shared)
+    tasks:
+      S72-T1:
+        file: tasks/sprint-72-revert-env/01-revert-env-file.md
+        stage: 1
+        depends_on: []
