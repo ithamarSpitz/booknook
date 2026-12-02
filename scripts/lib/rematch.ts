@@ -2,21 +2,20 @@ import {
   authors,
   type HardcoverBook,
 } from "../../supabase/functions/_shared/hardcover.ts";
-import { nameSoundScore } from "../../supabase/functions/_shared/names.ts";
-import { sameAuthor } from "../../supabase/functions/_shared/author-sound.ts";
 import type { ResolveMatchResult } from "../../supabase/functions/_shared/catalog.ts";
 import type { SimaniaBook } from "../../supabase/functions/_shared/simania.ts";
 import type { EditionRow } from "../../supabase/functions/_shared/types.ts";
 import { sameBook } from "../../supabase/functions/link-edition/index.ts";
-import {
-  normalize,
-  similarity,
-} from "../../supabase/functions/_shared/utils.ts";
-import {
-  sameOrSubtitle,
-  titleBlock,
-  type TitleContext,
-} from "./title-rules.ts";
+import { similarity } from "../../supabase/functions/_shared/utils.ts";
+import { type TitleContext } from "../../supabase/functions/_shared/match/title-rules.ts";
+import { titleMatches } from "../../supabase/functions/_shared/match/titles.ts";
+
+export {
+  authorAgreesWithWork,
+  authorNamesFromLinks,
+  authorVariants,
+} from "../../supabase/functions/_shared/match/author.ts";
+export { titleMatches } from "../../supabase/functions/_shared/match/titles.ts";
 
 export type RematchWork = {
   id: string;
@@ -49,68 +48,10 @@ export type RematchDeps = {
   linkedSimaniaIds: Set<number>;
 };
 
-const NAME_SCORE = 0.8;
-const TITLE_SCORE = 0.72;
 const AUTHOR_SCORE = 0.6;
 const PAGE = 50;
 const MAX_OFFSET = 250;
 const MAX_BOOKS = 60;
-
-export function authorVariants(name: string): string[] {
-  const collapse = (value: string) => value.trim().replace(/\s+/gu, " ");
-  const source = String(name ?? "");
-  const variants = [
-    collapse(source.replace(/\([^)]*\)/gu, " ")),
-    collapse(source.replace(/\S+\s*\(([^)]*)\)/gu, "$1")),
-  ];
-  return [...new Set(variants.filter(Boolean))];
-}
-
-export function authorAgreesWithWork(
-  hebrewAuthor: string,
-  englishAuthors: string[],
-  knownHebrewNames: string[],
-): boolean {
-  if (!String(hebrewAuthor ?? "").trim()) return false;
-  return authorVariants(hebrewAuthor).some((variant) =>
-    nameSoundScore(variant, englishAuthors) >= 0.7 ||
-    knownHebrewNames.some((name) => similarity(variant, name) >= 0.6) ||
-    englishAuthors.some((name) => sameAuthor(variant, name))
-  );
-}
-
-export function authorNamesFromLinks(
-  pairs: { he: string; en: string }[],
-): Map<string, string[]> {
-  const out = new Map<string, string[]>();
-  for (const pair of pairs) {
-    const he = String(pair.he ?? "").trim();
-    if (!he || nameSoundScore(he, [pair.en]) < NAME_SCORE) continue;
-    const key = normalize(pair.en);
-    const names = out.get(key) ?? [];
-    if (!names.includes(he)) names.push(he);
-    out.set(key, names);
-  }
-  return out;
-}
-
-function strip(title: string): string {
-  let value = String(title ?? "").replace(/\([^)]*\)/g, "");
-  const colon = value.indexOf(":");
-  if (colon >= 0) value = value.slice(0, colon);
-  return value.trim().replace(/^the\s+/i, "").trim();
-}
-
-export function titleMatches(
-  englishTitle: string,
-  original: string,
-  ctx?: TitleContext,
-): boolean {
-  if (titleBlock(englishTitle, original, ctx)) return false;
-  if (sameOrSubtitle(englishTitle, original)) return true;
-  return similarity(englishTitle, original) >= TITLE_SCORE ||
-    similarity(strip(englishTitle), strip(original)) >= TITLE_SCORE;
-}
 
 function bookId(book: SimaniaBook): number | null {
   const id = Number(book.id ?? book.bookId);
