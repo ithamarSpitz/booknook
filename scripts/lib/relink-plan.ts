@@ -19,6 +19,25 @@ export const UNLINK_RULES: readonly Reason[] = [];
 
 export type RelinkAction = "link" | "unlink" | "relink";
 
+export type RelinkEditionInsert = Pick<
+  EditionRow,
+  | "simania_id"
+  | "resolve_status"
+  | "title"
+  | "author"
+  | "translator"
+  | "publisher"
+  | "series"
+  | "category"
+  | "year"
+  | "pages"
+  | "description"
+  | "cover_url"
+  | "simania_rating"
+  | "simania_rating_count"
+  | "details_at"
+>;
+
 export interface RelinkPlanRow {
   simania_id: number;
   work_id_before: string | null;
@@ -31,6 +50,8 @@ export interface RelinkPlanRow {
   evidence: Record<string, unknown>;
   matcher_version: number;
   run_id: string;
+  existed?: boolean;
+  edition?: RelinkEditionInsert;
 }
 
 export interface MatchState {
@@ -193,7 +214,7 @@ function proposalRow(
 ): RelinkPlanRow | null {
   const proposal = matched.proposal;
   if (!proposal) return null;
-  return {
+  const row: RelinkPlanRow = {
     simania_id: proposal.simania_id,
     work_id_before: afterUnlink ? null : proposal.edition.work_id,
     work_id_after: work.id,
@@ -205,7 +226,45 @@ function proposalRow(
     evidence: matched.evidence === null ? {} : { class: matched.evidence },
     matcher_version: matcherVersion,
     run_id: runId,
+    existed: proposal.existed,
   };
+  if (!proposal.existed) {
+    const {
+      simania_id,
+      resolve_status,
+      title,
+      author,
+      translator,
+      publisher,
+      series,
+      category,
+      year,
+      pages,
+      description,
+      cover_url,
+      simania_rating,
+      simania_rating_count,
+      details_at,
+    } = proposal.edition;
+    row.edition = {
+      simania_id,
+      resolve_status,
+      title,
+      author,
+      translator,
+      publisher,
+      series,
+      category,
+      year,
+      pages,
+      description,
+      cover_url,
+      simania_rating,
+      simania_rating_count,
+      details_at,
+    };
+  }
+  return row;
 }
 
 /** Pure orchestration around the shared matcher/auditor. No database writes occur here. */
