@@ -2127,6 +2127,6 @@ sprints:
         - B1-T1
       B1-T3:
         file: tasks/sprint-67-relink-job/03-status-readers-workflow.md
-        stage: 2
+        stage: 3
         depends_on:
-        - B1-T1
+        - B1-T2

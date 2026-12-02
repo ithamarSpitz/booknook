@@ -1,12 +1,12 @@
 ---
 id: B1-T3
-stage: 2
+stage: 3
 model_class: worker
 timeout_minutes: 45
 review: true
 allow_protected: true
 depends_on:
-  - B1-T1
+  - B1-T2
 allowed_paths:
   - supabase/functions/_shared/catalog.ts
   - supabase/functions/_shared/english.ts
