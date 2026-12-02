@@ -2130,3 +2130,10 @@ sprints:
         stage: 3
         depends_on:
         - B1-T2
+  S68-stale-recs:
+    name: Stored recommendation and genre rows render english-only when their edition is no longer linked to the row's work (prerequisite for RELINK_MODE=live)
+    tasks:
+      S68-T1:
+        file: tasks/sprint-68-stale-recs/01-stale-rec-rows.md
+        stage: 1
+        depends_on: []
