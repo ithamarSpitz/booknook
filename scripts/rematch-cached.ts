@@ -58,11 +58,13 @@ import {
 } from "./lib/prod-db.ts";
 import {
   authorAgreesWithWork,
+  authorVariants,
   confirmCandidate,
   findCandidates,
   type RematchDeps,
   type RematchWork,
 } from "./lib/rematch.ts";
+import { sameAuthorSkeleton } from "./lib/nli-names.ts";
 import { pickByDictionary } from "./lib/dictionary.ts";
 import {
   pendingHosts,
@@ -1856,10 +1858,15 @@ async function mainInner(
           }
         }
 
-        if (
-          !proposal && !anyFailed && !linkedElsewhere &&
-          !dictionaryUnconfirmed
-        ) {
+        if (!proposal && !anyFailed && !linkedElsewhere) {
+          const searched: string[] = [];
+          const recordNames = (names: string[]): string[] => {
+            for (const name of names) {
+              const trimmed = String(name ?? "").trim();
+              if (trimmed && !searched.includes(trimmed)) searched.push(trimmed);
+            }
+            return names;
+          };
           const decision = await decideMissedTranslation(
             {
               original_title: work.original_title,
@@ -1871,7 +1878,7 @@ async function mainInner(
                 rematchDeps.hebrewNames({
                   ...work,
                   original_authors: [name],
-                }),
+                }).then(recordNames),
               ...(pageShared ? { pageOriginal: pageShared.provider } : {}),
               ...(nliShared
                 ? {
@@ -1920,13 +1927,21 @@ async function mainInner(
               ? [...dbNames, ...(decision.names ?? [])]
               : dbNames;
             if (loaded && knownNames) {
-              if (
-                !authorAgreesWithWork(
-                  loaded.edition.author ?? "",
-                  work.original_authors ?? [],
-                  knownNames,
-                )
-              ) {
+              const skeletonPool = [
+                ...searched,
+                ...(decision.nliDerived ? (decision.names ?? []) : []),
+              ];
+              const authorOk = authorAgreesWithWork(
+                loaded.edition.author ?? "",
+                work.original_authors ?? [],
+                knownNames,
+              ) ||
+                authorVariants(loaded.edition.author ?? "").some((variant) =>
+                  skeletonPool.some((name) =>
+                    sameAuthorSkeleton(variant, name)
+                  )
+                );
+              if (!authorOk) {
                 authorMismatch = true;
               } else {
                 proposal = {
