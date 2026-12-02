@@ -78,6 +78,7 @@ Tests never call providers or a real DB. No new runtime dependencies.
    - **Lookup:** with `callerDb` (the user's own rows, RLS), find the user's shelf_books row whose `simania_id` equals the edition's, or else whose edition has the same `work_id`.
    - **Failure:** a failed or empty lookup gives `existing: null`, never a 500.
    - Update `AddBookConflict` (or an equivalent type) in `_shared/types.ts` and the JSDoc in `public/js/contract.js`.
+   - **Build the 409 response inline in add-book:** `errorResponse` (`_shared/utils.ts`) serializes only `{ error }`, and other functions use it. So add-book builds its 409 response itself, with the same status, the same headers and the same CORS as `errorResponse`. **`_shared/utils.ts` is not edited.** Operator, quoted: "The inline 409 response in add-book (same status, headers and CORS as errorResponse, utils.ts untouched) is fine."
 2. **New module `public/js/already-shelved.js`:**
    - **`openAlreadyShelvedDialog({ targetShelfId, existing, ctx })`** renders a modal with a **message element plus exactly two buttons**.
      - **User correction (2026-12-02, via the operator), quoted:** "The dialog has its own message text, and the two buttons are short:
@@ -108,10 +109,13 @@ Tests never call providers or a real DB. No new runtime dependencies.
 
 ## Existing tests (named planner changes, approved by the operator 2026-12-02)
 
-1. **`tests/web/add-book.test.mjs`**, "on 409 restores the pre-add library and does not delete the existing copy" (~line 469): the assertion `assert.equal(ctx.box.toasts[0], DUPLICATE_MSG)` contradicts the request. Change **that one assertion only** so that no duplicate toast is shown and the already-shelved flow is invoked. The library assertions stay.
-2. **`tests/functions/add-book-handler.test.ts`**, "add-book maps only the named duplicate-book conflict to 409" (~line 37): `assertEquals(await response.json(), { error: "Book is already on a shelf." })` pins the body exactly. Change it to the same `error` plus `existing` (null with that test's FakeDb, or the found copy if the FakeDb supports the lookup).
-   - The test "add-book maps an English-edition duplicate to 409" (~line 107) only asserts the status; leave it unedited.
-3. **`addErrorMessage`** (tested at ~line 407) stays as is. It's still a valid function.
+Complete list. The planner grepped `tests/web` and `tests/functions` for every exact 409 body or toast assertion: `already on a shelf`, `DUPLICATE_MSG`, `toasts[`, `status, 409`. These are the only three to change. Every other 409 assertion found belongs to link-edition, invite-user or unlinked-status, which this task doesn't touch, and asserts the status only.
+
+1. **`tests/web/add-book.test.mjs` ~line 487**, in "on 409 restores the pre-add library and does not delete the existing copy": `assert.equal(ctx.box.toasts[0], DUPLICATE_MSG)` contradicts the request. Change **that one assertion only**, so that no duplicate toast is shown and the already-shelved flow is invoked. The library assertions in that test stay.
+2. **`tests/functions/add-book-handler.test.ts` ~line 38**, in "add-book maps only the named duplicate-book conflict to 409": `assertEquals(await response.json(), { error: "Book is already on a shelf." })` → the same `error` plus `existing` (null with that test's FakeDb, or the found copy if the FakeDb supports the lookup).
+3. **`tests/functions/add-book-handler.test.ts` ~line 131**, in "add-book maps an English-edition duplicate to 409": the same body assertion → the same `error` plus `existing`. Nothing else in that test changes. (Planner correction: the first brief wrongly said this test asserts only the status. Operator approval, 2026-12-02: "approved. The third named change is the ~131 body assertion → the same error plus existing; nothing else in that test changes.")
+
+**Unchanged:** `addErrorMessage` and its test (~line 408, `addErrorMessage({status:409}) === DUPLICATE_MSG`) stay as they are; the function remains valid.
 
 Any other existing-test failure: STOP and report.
 
