@@ -116,3 +116,32 @@ Tests never call providers or a DB: stub `fetch` and the sql.
 3. **Post-merge, by the planner:**
    - a dry run with ≤ 1% provider_failure → its plan rows equal B2's (excepting rows explained by recorded failure detail);
    - every provider_failure row in skips.jsonl has non-null detail.
+
+## Amendment after the attempt-2 check (operator, 2026-12-03)
+
+The attempt-1 review found three issues. Attempt 2 (kept in the worktree) fixed findings 1 and 2. Keep those fixes as they are.
+
+**Finding 3 is only partly fixed.** Quoted from the review: "The new failure capture in match-work.ts double-records failures for the unchanged external caller rematch-cached.ts. That caller already records failures around `searchBooks`, NLI, Wikidata, and sibling lookups; `matchWork` now records the same thrown error again. Consequently one provider failure appears twice in `rematch:cached` JSON output."
+
+**What the planner found:** in the default "caller" mode, attempt 2 still captures any error the caller didn't record itself.
+- rematch-cached's `pageOriginal` wrapper has no catch, so a page error now **adds** a `simania` failure to rematch-cached's JSON.
+- The same applies to the caller-mode `searchResult.failure` push.
+- Also, `anyFailed = searchFailed || failures.length > 0` changes the semantics for caller mode.
+
+Operator decision (2026-12-03), quoted: "#3 (double-recording in rematch-cached) must be fixed without changing rematch-cached's output: the capture is relink-only, or skipped when the caller records." And: "capture only in "matcher" mode, caller mode byte-for-byte as today, plus the two named tests."
+
+### Change
+
+- **In `match-work.ts`,** all new failure capture (the measure-provider wrapping, the `searchResult.failure` push, and the changed `anyFailed`) happens **only** when `deps.failureCapture === "matcher"`.
+- In caller mode (the default, used by rematch-cached), `matchWork` behaves **byte-for-byte as before S78**:
+  - no wrapping of `deps.measure` providers;
+  - no push of `searchResult.failure`;
+  - `anyFailed` computed as before.
+- Relink keeps passing `"matcher"`.
+
+### Tests (in `tests/functions/relink-failure-detail.test.ts`)
+
+1. **Caller mode:** `pageOriginal`, `searchBooks` and `nliOriginal` all throw → the `failures` array and the `anyFailed`/skip outcome are identical to the pre-S78 behaviour (only what the caller's own wrappers record).
+2. **A rematch-cached-shaped call** (caller wrappers that record via their own `rememberFailure`, plus a throwing `pageOriginal` with no catch) → `matchWork` adds **no** entries to `failures`.
+
+Keep the existing tests for findings 1–2. All other existing tests pass unedited.
