@@ -416,6 +416,24 @@ function splitOmnibus(workTitle: string, candidate: string): boolean {
   const strong = m[0] === " / " || m[0] === " & ";
   if (n1 < 1 || n2 < 1 || (!strong && n1 < 2 && n2 < 2)) return false;
   const agreeing = parts.filter((p) => agreesWithPart(p, candidate)).length;
+  if (agreeing === 2) {
+    if (!strong || n2 < 2) return false;
+    if (sameOrSubtitle(workTitle, candidate) !== null) return false;
+    const words = parts.map(normWords);
+    let shared = 0;
+    while (
+      shared < words[0].length && shared < words[1].length &&
+      words[0][shared] === words[1][shared]
+    ) shared++;
+    if (shared < 1) return false;
+    const have = new Set(normWords(candidate));
+    return words.some((part) => {
+      const beyond = part.slice(shared).filter((word) =>
+        word.length > 2 && word !== "the" && word !== "and"
+      );
+      return beyond.length > 0 && beyond.every((word) => !have.has(word));
+    });
+  }
   if (agreeing !== 1) return false;
   if (sameOrSubtitle(workTitle, candidate) !== null) return false;
   const have = new Set(normWords(candidate));

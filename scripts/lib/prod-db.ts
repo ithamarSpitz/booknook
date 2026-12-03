@@ -127,7 +127,10 @@ async function readOnlyIsOn(sql: Sql): Promise<boolean> {
 // deno-lint-ignore no-explicit-any
 type Loose = Record<string, any>;
 
-const KEEPALIVE_MS = 60_000;
+export const KEEPALIVE_MS = 20_000;
+/** Lowest idle-in-transaction timeout the read-only role may have.
+ * The keepalive must stay well below it. */
+export const READER_IDLE_TIMEOUT_FLOOR_MS = 60_000;
 const ENTRY_POINTS = [
   "handle",
   "then",
