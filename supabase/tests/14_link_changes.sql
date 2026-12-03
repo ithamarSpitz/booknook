@@ -1,5 +1,9 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- Test-only: this grant is inside this test's own transaction and is rolled
+-- back by the final rollback, so it never reaches a real database. pgTAP's
+-- functions live in extensions.
+grant usage on schema extensions to relink_job;
 select no_plan();
 
 select lives_ok($$select 'unlinked'::public.resolve_status$$,
