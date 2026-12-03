@@ -152,9 +152,64 @@
   filter: grayscale(0.15);
 }
 
+.already-shelved {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(51, 38, 26, 0.45);
+}
+
+.already-shelved-box {
+  width: min(420px, 100%);
+  padding: 24px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.45);
+}
+
+.already-shelved-msg {
+  margin: 0 0 20px;
+  font-size: 18px;
+}
+
+.already-shelved-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+.already-shelved-actions button {
+  border: 1px solid #c4b59e;
+  border-radius: 9px;
+  padding: 10px 14px;
+  background: #fdfaf4;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.book.found-flash {
+  animation: found-flash 900ms ease-out;
+  outline: 3px solid #b06f32;
+  outline-offset: 4px;
+}
+
+@keyframes found-flash {
+  from { box-shadow: 0 0 0 8px rgba(176, 111, 50, 0.35); }
+  to { box-shadow: 0 0 0 0 rgba(176, 111, 50, 0); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .book.pending .cover {
     filter: none;
+  }
+
+  .book.found-flash {
+    animation: none;
+    box-shadow: none;
   }
 }
 

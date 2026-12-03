@@ -6,11 +6,18 @@ import {
   suppliedProviders,
   suppliedSimania,
 } from "../_shared/catalog.ts";
+import { selectInChunks } from "../_shared/chunked.ts";
 import { requireUser, serviceClient, userClient } from "../_shared/db.ts";
 import { ensureEnglishEdition } from "../_shared/english.ts";
-import type { AddBookRequest, AddBookResponse } from "../_shared/types.ts";
+import type {
+  AddBookConflict,
+  AddBookRequest,
+  AddBookResponse,
+  EditionRow,
+} from "../_shared/types.ts";
 import {
   body,
+  corsHeaders,
   errorResponse,
   HttpError,
   json,
@@ -42,6 +49,58 @@ function duplicate(
   const diagnostic = `${error.message ?? ""} ${error.details ?? ""}`;
   return diagnostic.includes("shelf_books_pkey") ||
     diagnostic.includes("shelf_books_user_work_key");
+}
+
+type ExistingCopy = AddBookConflict["existing"];
+
+async function findExistingCopy(
+  callerDb: CatalogDb,
+  userId: string,
+  edition: EditionRow,
+): Promise<ExistingCopy> {
+  try {
+    const exact = await callerDb.from("shelf_books")
+      .select("simania_id,shelf_id")
+      .eq("user_id", userId)
+      .eq("simania_id", edition.simania_id)
+      .maybeSingle();
+    if (exact.error) return null;
+    if (exact.data) {
+      return {
+        simania_id: Number(exact.data.simania_id),
+        shelf_id: String(exact.data.shelf_id),
+      };
+    }
+    if (!edition.work_id) return null;
+
+    const editions = await callerDb.from("editions")
+      .select("simania_id")
+      .eq("work_id", edition.work_id);
+    if (editions.error) return null;
+    const siblingIds = (editions.data ?? [])
+      .map((row: { simania_id?: unknown }) => Number(row.simania_id))
+      .filter((id: number) => Number.isSafeInteger(id));
+    if (!siblingIds.length) return null;
+    const siblings = await selectInChunks<
+      { simania_id: unknown; shelf_id: unknown },
+      number,
+      unknown
+    >(siblingIds, (chunk) =>
+      callerDb.from("shelf_books")
+        .select("simania_id,shelf_id")
+        .eq("user_id", userId)
+        .in("simania_id", chunk)
+        .limit(1)
+    );
+    const sibling = siblings.data?.[0];
+    if (siblings.error || !sibling) return null;
+    return {
+      simania_id: Number(sibling.simania_id),
+      shelf_id: String(sibling.shelf_id),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function createHandler(overrides: Partial<FunctionDeps> = {}) {
@@ -108,7 +167,11 @@ export function createHandler(overrides: Partial<FunctionDeps> = {}) {
       });
       if (insertResult.error) {
         if (duplicate(insertResult.error)) {
-          throw new HttpError(409, "Book is already on a shelf.");
+          const conflict: AddBookConflict = {
+            error: "Book is already on a shelf.",
+            existing: await findExistingCopy(callerDb, userId, edition),
+          };
+          return Response.json(conflict, { status: 409, headers: corsHeaders });
         }
         if (["23503", "P0002"].includes(insertResult.error.code ?? "")) {
           throw new HttpError(404, "Book or shelf not found.");

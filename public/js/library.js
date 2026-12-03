@@ -426,6 +426,11 @@ function openGenreBookFromEl(bookEl, root, ctx) {
     {
       api: ctx.api,
       getLibrary: ctx.getLibrary,
+      setLibrary: ctx.setLibrary,
+      data: ctx.data,
+      router: ctx.router,
+      redrawLibrary: ctx.redrawLibrary,
+      reloadLibrary: ctx.reloadLibrary,
       showToast: ctx.showToast,
       card: ctx.card,
       restorePrevious: restoreGenreCard,
@@ -639,6 +644,8 @@ export async function mount(root, ctx) {
   };
 
   paint(root, ctx);
+  // Reveal navigation waits for the post-refresh mount, not screen visibility.
+  root.dataset.libraryMountVersion = String(Number(root.dataset.libraryMountVersion ?? 0) + 1);
 
   if (root.dataset.libraryWired === "1") {
     return cleanup;

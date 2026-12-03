@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>already-shelved harness</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../../public/css/base.css">
+  <link rel="stylesheet" href="../../public/css/add-book.css">
+  <style>
+    body { padding: 24px; }
+    main { max-width: 760px; margin: auto; }
+    #timings { position: fixed; inset: 8px auto auto 8px; z-index: 50; padding: 6px 10px; background: white; }
+    .shelf .row { max-width: 100%; }
+  </style>
+</head>
+<body>
+  <main id="screen-library">
+    <h1>ספריית בדיקה</h1>
+    <div id="timings">ממתין</div>
+    <div id="case"></div>
+  </main>
+  <script type="module" src="./already-shelved-harness.js"></script>
+</body>
+</html>

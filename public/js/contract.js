@@ -69,6 +69,12 @@ export const RPCS = Object.freeze({
 });
 
 /**
+ * @typedef {Object} AddBookConflict
+ * @property {'Book is already on a shelf.'} error
+ * @property {{simania_id: number, shelf_id: string}|null} existing The user-scoped existing copy; null when it could not be located.
+ */
+
+/**
  * @typedef {Object} BookCard
  * @property {number} simania_id
  * @property {boolean} english_edition

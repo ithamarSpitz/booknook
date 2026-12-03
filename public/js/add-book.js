@@ -3,6 +3,7 @@ import { cloneLibrary } from "./data.js";
 import { fetchSimaniaPayload, searchBooks } from "./simania.js";
 import { notifyShelvesChanged } from "./events.js";
 import { promptRating, shouldPromptRating } from "./my-rating.js";
+import { openAlreadyShelvedDialog } from "./already-shelved.js";
 
 // Simania is called from the browser (it blocks Edge Function IPs); the
 // response keeps the old search-books envelope so mapSearchResults is unchanged.
@@ -278,6 +279,7 @@ async function callAuthenticatedFunction(name, body) {
     const msg = typeof json.error === "string" ? json.error : `שגיאה (${res.status})`;
     const err = new Error(msg);
     err.status = res.status;
+    if (Object.hasOwn(json, "existing")) err.existing = json.existing;
     throw err;
   }
   return json;
@@ -445,7 +447,7 @@ function closePicker() {
   const picker = document.getElementById("picker");
   picker?.classList.remove("on");
   const input = picker?.querySelector("input");
-  if (input instanceof HTMLInputElement) input.value = "";
+  if (typeof HTMLInputElement !== "undefined" && input instanceof HTMLInputElement) input.value = "";
   const panel = picker?.querySelector(".search-panel");
   if (panel) setResultsPanel(panel, { status: "idle" });
 }
@@ -514,6 +516,15 @@ export async function addBookToShelf(hit, shelfId, options = {}) {
   } catch (err) {
     ctx.setLibrary(removePendingAdd(ctx.getLibrary(), pendingKey));
     await redrawLibraryWithPending(ctx);
+    if (err && typeof err === "object" && err.status === 409) {
+      await openAlreadyShelvedDialog({
+        targetShelfId: shelfId,
+        existing: err.existing ?? null,
+        requested: hit,
+        ctx,
+      });
+      return;
+    }
     ctx.showToast(addErrorMessage(err));
   }
 }
