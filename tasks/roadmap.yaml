@@ -2207,3 +2207,10 @@ sprints:
         file: tasks/sprint-78-provider-failure-detail/01-provider-failure-detail-retry.md
         stage: 1
         depends_on: []
+  S76-pgtap-relink-role:
+    name: Test-only extensions schema usage for relink_job in pgTAP 14/15 (Release test-db)
+    tasks:
+      S76-T1:
+        file: tasks/sprint-76-pgtap-relink-role/01-pgtap-relink-role.md
+        stage: 1
+        depends_on: []
