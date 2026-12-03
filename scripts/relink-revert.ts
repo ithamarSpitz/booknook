@@ -72,6 +72,12 @@ function inverseAction(row: LinkChange): "link" | "unlink" | "relink" {
   return "relink";
 }
 
+export function revertStatusAfter(row: LinkChange): ResolveStatus {
+  return row.evidence?.edition_inserted === true
+    ? "unlinked"
+    : row.status_before;
+}
+
 export async function applyChanges(
   sql: Sql,
   runId: string,
@@ -91,9 +97,7 @@ export async function applyChanges(
         ? recordedResolvedAt
         : null;
       const workIdAfter = editionInserted ? null : row.work_id_before;
-      const statusAfter: ResolveStatus = editionInserted
-        ? "unlinked"
-        : row.status_before;
+      const statusAfter = revertStatusAfter(row);
       const updated = await tx<
         Array<{ resolved_at_before: string | Date | null }>
       >`
@@ -179,7 +183,7 @@ export async function main(
         work_id_before: row.work_id_after,
         work_id_after: row.work_id_before,
         status_before: row.status_after,
-        status_after: row.status_before,
+        status_after: revertStatusAfter(row),
         rule: `revert:${options.runId}`,
       }));
     }

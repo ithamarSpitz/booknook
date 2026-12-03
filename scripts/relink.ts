@@ -132,6 +132,7 @@ export interface Artifact {
 
 export interface RunDeps {
   env: EnvReader;
+  setEnv: (name: string, value: string) => void;
   now: () => Date;
   runId: () => string;
   openProdDb: typeof openProdDb;
@@ -172,6 +173,31 @@ export interface RunDeps {
   unlinkRules: readonly Reason[];
   log: (message: string) => void;
   error: (message: string) => void;
+}
+
+export function loadLiveHardcoverKey(
+  deps: Pick<
+    RunDeps,
+    "env" | "setEnv" | "readEnvFile" | "error"
+  >,
+): boolean {
+  if (deps.env.get("HARDCOVER_API_KEY")?.trim()) return true;
+
+  const envFile = deps.env.get("BOOKNOOK_ENV_FILE")?.trim();
+  let key: string | undefined;
+  if (envFile) {
+    try {
+      key = deps.readEnvFile(envFile).HARDCOVER_API_KEY?.trim();
+    } catch {
+      // Report the same missing-key error whether the file is absent or unreadable.
+    }
+  }
+  if (!key) {
+    deps.error("HARDCOVER_API_KEY is missing from BOOKNOOK_ENV_FILE.");
+    return false;
+  }
+  deps.setEnv("HARDCOVER_API_KEY", key);
+  return true;
 }
 
 function positiveInteger(raw: string | undefined): number | null {
@@ -639,6 +665,7 @@ export async function applyState(
 
 export const runDefaults: RunDeps = {
   env: Deno.env,
+  setEnv: (name, value) => Deno.env.set(name, value),
   now: () => new Date(),
   runId: () => crypto.randomUUID(),
   openProdDb,
@@ -700,6 +727,8 @@ export async function main(
 ): Promise<number> {
   const options = parseArgs(args);
   const deps = { ...runDefaults, ...overrides };
+  const hasCompleteEnvDeps = overrides.env === undefined ||
+    overrides.setEnv !== undefined;
   if (!options) {
     deps.error(USAGE);
     return EXIT_REFUSED;
@@ -708,6 +737,7 @@ export async function main(
   if (options.mode === "live") {
     credentials = resolveLiveCredentials(deps);
     if (!credentials) return EXIT_REFUSED;
+    if (hasCompleteEnvDeps && !loadLiveHardcoverKey(deps)) return EXIT_REFUSED;
   }
 
   const now = deps.now();
