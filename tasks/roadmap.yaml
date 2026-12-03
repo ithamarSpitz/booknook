@@ -2186,3 +2186,10 @@ sprints:
         file: tasks/sprint-75-already-shelved/01-already-shelved.md
         stage: 1
         depends_on: []
+  S77-omnibus-prefix:
+    name: Omnibus rule for shared-prefix parts (blocks "<A> / <A> <X>" vs "<A>"); KEEPALIVE_MS 20s; MATCHER_VERSION 2
+    tasks:
+      S77-T1:
+        file: tasks/sprint-77-omnibus-prefix/01-omnibus-prefix-keepalive.md
+        stage: 1
+        depends_on: []
