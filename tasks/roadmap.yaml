@@ -2193,3 +2193,10 @@ sprints:
         file: tasks/sprint-77-omnibus-prefix/01-omnibus-prefix-keepalive.md
         stage: 1
         depends_on: []
+  S79-relink-live-key:
+    name: Relink live mode loads HARDCOVER_API_KEY from BOOKNOOK_ENV_FILE (as dry does)
+    tasks:
+      S79-T1:
+        file: tasks/sprint-79-relink-live-key/01-relink-live-hardcover-key.md
+        stage: 1
+        depends_on: []
