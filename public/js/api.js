@@ -38,7 +38,10 @@ export async function callFunction(name, body) {
   const json = await res.json().catch(() => ({}));
   if (!res.ok) {
     const msg = typeof json.error === "string" ? json.error : `שגיאה (${res.status})`;
-    throw new Error(msg);
+    const err = new Error(msg);
+    err.status = res.status;
+    if (Object.hasOwn(json, "existing")) err.existing = json.existing;
+    throw err;
   }
   return json;
 }

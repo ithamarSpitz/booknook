@@ -344,6 +344,11 @@ export interface AddBookResponse {
   resolve_status: ResolveStatus;
 }
 
+export interface AddBookConflict {
+  error: "Book is already on a shelf.";
+  existing: { simania_id: number; shelf_id: string } | null;
+}
+
 export interface BookDetailsRequest {
   simania_id: number;
   /** Raw Simania `books_get_details` / `books_get_rating` results fetched by the browser. */

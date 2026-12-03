@@ -35,7 +35,10 @@ Deno.test("add-book maps only the named duplicate-book conflict to 409", async (
     request({ simania_id: 1234, shelf_id: "shelf-1" }),
   );
   assertEquals(response.status, 409);
-  assertEquals(await response.json(), { error: "Book is already on a shelf." });
+  assertEquals(await response.json(), {
+    error: "Book is already on a shelf.",
+    existing: null,
+  });
 });
 
 Deno.test("add-book shelves an English edition without calling Simania dependencies", async () => {
@@ -128,5 +131,8 @@ Deno.test("add-book maps an English-edition duplicate to 409", async () => {
     request({ hardcover_id: 383752, shelf_id: "shelf-1" }),
   );
   assertEquals(response.status, 409);
-  assertEquals(await response.json(), { error: "Book is already on a shelf." });
+  assertEquals(await response.json(), {
+    error: "Book is already on a shelf.",
+    existing: null,
+  });
 });

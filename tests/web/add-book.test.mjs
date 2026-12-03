@@ -484,7 +484,7 @@ describe("addBookToShelf", () => {
     assert.equal(books.length, 1);
     assert.equal(books[0].simania_id, 42);
     assert.equal(books[0].title, "קיים");
-    assert.equal(ctx.box.toasts[0], DUPLICATE_MSG);
+    assert.deepEqual(ctx.box.toasts, ["הספר כבר על המדף הזה"]);
   });
 
   it("on a generic error restores the snapshot and shows the error", async () => {

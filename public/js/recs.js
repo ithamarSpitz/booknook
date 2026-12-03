@@ -21,6 +21,7 @@ import {
 import { nameSoundScore } from "./names.js";
 import { notifyRecsInputsChanged, notifyShelvesChanged } from "./events.js";
 import { isStaleStoredEditionPairing } from "./data.js";
+import { openAlreadyShelvedDialog } from "./already-shelved.js";
 
 const ENGLISH_BOX_RE = /\b(?:Trilogy|Collection|Box Set|Boxed Set|Omnibus)\b/i;
 
@@ -842,6 +843,11 @@ export function addBookRequestForRecommendation(rec, shelfId) {
  * @param {{
  *   api: { callFunction: (name: string, body: Record<string, unknown>) => Promise<unknown>, getClient: () => import('@supabase/supabase-js').SupabaseClient },
  *   getLibrary: () => import('./data.js').LibraryState | null,
+ *   setLibrary?: (state: import('./data.js').LibraryState) => void,
+ *   data?: typeof import('./data.js'),
+ *   router?: { go: (route: string) => void, current?: () => string },
+ *   redrawLibrary?: () => Promise<void>,
+ *   reloadLibrary?: () => Promise<void>,
  *   showToast: (msg: string) => void,
  *   card: { open: (book: import('./contract.js').BookCard, shelves: unknown[]) => void, close: () => void },
  *   onDismissed: (workId: string) => void,
@@ -955,6 +961,20 @@ export async function openRecommendationCard(overlay, rec, deps, options = {}) {
         } catch (err) {
           if (canCompleteRecsWrite(session, deps.isCurrent())) {
             revertFailedShelfPick(session.moveSelect);
+          }
+          if (err && typeof err === "object" && err.status === 409) {
+            if (!canCompleteRecsWrite(session, deps.isCurrent())) return;
+            deps.card.close();
+            await openAlreadyShelvedDialog({
+              targetShelfId: shelfId,
+              existing: err.existing ?? null,
+              requested: {
+                simania_id: rec.simania_id ?? (rec.hardcover_id != null ? -rec.hardcover_id : null),
+                work_id: rec.work_id,
+              },
+              ctx: deps,
+            });
+            return;
           }
           if (deps.isCurrent()) {
             deps.showToast(err instanceof Error ? err.message : "לא הצלחנו להוסיף את הספר");
@@ -1118,6 +1138,11 @@ export async function mount(root, ctx) {
         void openRecommendationCard(overlay, rec, {
           api: ctx.api,
           getLibrary: ctx.getLibrary,
+          setLibrary: ctx.setLibrary,
+          data: ctx.data,
+          router: ctx.router,
+          redrawLibrary: ctx.redrawLibrary,
+          reloadLibrary: ctx.reloadLibrary,
           showToast: ctx.showToast,
           card: ctx.card,
           restorePrevious: restoreActiveCard,
