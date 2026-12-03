@@ -157,6 +157,54 @@ It isn't part of `test:web`; it exists for headless-Chrome screenshots.
 
 In the add-book section: the 409 body's `existing`; the already-shelved dialog (two actions, same-shelf behaviour); and that 409 never shows an error toast.
 
+## Amendment after the attempt-3 review (operator, 2026-12-03): stale local state
+
+The attempt-3 review failed on two findings. These are now acceptance criteria, quoted:
+
+> 1. "The authoritative server location cannot be revealed when the user is already on the library route and local state lacks that exact shelf/edition. A non-null `existing` skips reload at already-shelved.js:49, while the same-route branch only redraws at already-shelved.js:118. Production redraw does not fetch data—reload is separate at main.js:86. Consequently an authoritative copy added in another tab, or a different server-reported edition absent from stale state, never produces a tile; reveal silently returns `false`. This violates the server-location-wins and show/scroll/highlight requirements, including same-shelf direct reveal. The stale-state test is a false positive: it installs no matching tile and merely checks the selector text after 700ms at already-shelved.test.mjs:181; it never proves successful scrolling or highlighting."
+>
+> 2. "The same missing-authoritative-edition case also breaks optimistic move. moveExistingToShelf:167 applies the move to current stale state without reload. If the server-reported `simania_id` is absent, `applyOptimisticBookMove` returns unchanged at data.js:198. The RPC can succeed, but the target shelf never shows the optimistic book and subsequent shelf notification only repaints stale state. The test at already-shelved.test.mjs:315 changes only the shelf location while retaining the same edition, so it misses this required server-edition case."
+
+Operator decision (2026-12-03), quoted:
+"1. Stale state: if the server's `existing` (shelf_id + simania_id) isn't present in local state, reload the library state from the server (one fetch) before reveal and before move. This applies on the same route too. Server location wins.
+2. The show timing bar still holds: ≤2s total, including the reload (measure it in the UI check).
+3. An honest test for reveal: local state lacks the shelf/edition, the server returns it; after reveal, the tile for the server's edition exists on the server's shelf and has the highlight class. Not a selector-text check.
+4. An honest test for move: the server's existing simania_id differs from the local copy; after move, the target shelf shows the server's edition, and the old local copy isn't duplicated."
+
+### Change
+
+**In `public/js/already-shelved.js`,** before reveal (`showBookOnShelf`) and before move (`moveExistingToShelf`):
+- If the local library state has no row with `shelf_id === existing.shelf_id` and `simania_id === existing.simania_id`, reload the library state from the server **once**, through the same ctx reload the null-`existing` path already uses, before acting. Then render.
+- This applies on the library route too: a redraw alone isn't enough.
+- **Server location wins:** after the reload, act on `existing` as-is.
+
+**If the server's copy is still absent after the reload:**
+- Reveal shows the quiet line ("הספר כבר בספרייה שלך") and returns, with no exception.
+- Move still calls `moveBook(existing.simania_id, targetShelfId, 0)`. After success, it reloads once more instead of relying on the optimistic state.
+
+**At most one reload** per user action before acting. When local state already has the server's copy, there's no reload (today's behaviour).
+
+**Timing:** the ≤ 2 s show bar (click → highlight end) includes the reload. The UI harness gets a reload stub with a realistic delay (e.g. 300 ms) and a stale-state flow (`?flow=show-stale` and `?flow=move-stale`), and records the same marks.
+
+### Tests (`tests/web/already-shelved.test.mjs`)
+
+- **Replace** the stale-state reveal test (~line 181), which the review proved to be a false positive. It's a test this task added, so replacing it is allowed.
+- **Reveal, stale:** local state lacks the shelf/edition; the ctx reload returns state with the server's edition on the server's shelf.
+  - After reveal, the tile `.shelf[data-shelf-id=<server shelf>] .book[data-simania-id=<server id>]` **exists**, `scrollIntoView` was called **on that tile**, and it **has the highlight class**.
+  - The reload was called exactly once. **Not a selector-text check.**
+- **Reveal, fresh:** local state has the server's copy → no reload call.
+- **Move, stale:** the server's `existing.simania_id` differs from the local copy's (same work).
+  - After move, the target shelf shows the **server's** edition.
+  - The old local copy isn't duplicated: the work appears exactly once across shelves.
+  - `moveBook` was called with the server's simania_id.
+- **Reload failure:** the reload throws → no crash, the quiet line is shown, and no move RPC runs for reveal.
+
+**All other existing tests pass unedited.** If one conflicts, STOP and report.
+
+### Acceptance
+
+Both review findings above are resolved. The UI check (by the planner, after merge) measures show ≤ 2 s including the reload, also under reduced motion and in the stale flows.
+
 # Acceptance criteria
 
 1. As above.
