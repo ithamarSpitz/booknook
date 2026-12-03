@@ -8,7 +8,9 @@ allow_protected: true
 depends_on: []
 allowed_paths:
   - scripts/relink.ts
+  - scripts/relink-revert.ts
   - tests/functions/relink-live-hardcover-key.test.ts
+  - tests/functions/relink-revert-preview.test.ts
   - docs/contract.md
 context:
   - contract
@@ -34,7 +36,7 @@ The matcher's Hardcover search (`supabase/functions/_shared/hardcover.ts`, about
   - In both live runs, the same 83 works failed.
 - The budget probe (`scripts/lib/hardcover-budget.ts`, about lines 18–32) reads the key from the file itself, which hid the bug.
 
-Operator decision (2026-12-03), quoted: "S79 as proposed (live loads HARDCOVER_API_KEY from the env file, plus the test), queued FIRST, before S75's retry and S78."
+Operator decisions (2026-12-03), quoted: "S79 as proposed (live loads HARDCOVER_API_KEY from the env file, plus the test), queued FIRST, before S75's retry and S78." and "Also fold the revert dry-preview status display fix into S79."
 
 ## HARD RULE (acceptance criterion)
 
@@ -50,7 +52,7 @@ No specific book may appear in code, tests or config:
 
 **Secrets:** never log, print or write the key's value anywhere, including errors, the report and test output. Tests use an invented placeholder key.
 
-## Change (`scripts/relink.ts` only)
+## Change 1 (`scripts/relink.ts`)
 
 **In live mode, before planning starts** (before the first matcher call), if `HARDCOVER_API_KEY` is absent or blank in the process env:
 - read it from `BOOKNOOK_ENV_FILE` through the existing `readEnvFile` dependency (the same parsing as `resolveLiveCredentials`);
@@ -63,7 +65,22 @@ No specific book may appear in code, tests or config:
 **What stays unchanged:**
 - dry mode (it already gets the key via `openProdDb`);
 - the brake, the budget and the credential rules from S71;
-- no other file is edited.
+- no other file is edited, apart from Change 2.
+
+## Change 2: the revert preview's status display (`scripts/relink-revert.ts`)
+
+**The bug:** the per-row preview line printed by `relink:revert` (about lines 176–183) shows `status_after: row.status_before`. For a change whose evidence has `edition_inserted: true`, `applyChanges` actually sets `unlinked` (about lines 83–96), so the preview misreports what apply would do. In the first live run, 146 rows showed `pending`.
+
+**Change:** the preview's `status_after` uses **the same status decision as `applyChanges`**: `unlinked` for `edition_inserted` rows, `status_before` otherwise. Factor it into one shared helper so the two can't drift.
+
+**Unchanged:**
+- display only: what `applyChanges` writes, its guards and its evidence;
+- the summary line;
+- the row order.
+
+**Test (`tests/functions/relink-revert-preview.test.ts`; stubbed `loadChanges`, no DB):**
+- a dry revert of one `edition_inserted` change and one ordinary change → the preview lines show `unlinked` and the ordinary `status_before`, respectively;
+- `applyChanges` (stubbed sql) writes the same status the preview showed, for both rows.
 
 ## Tests (`tests/functions/relink-live-hardcover-key.test.ts`; stubbed deps, no DB, no network)
 
@@ -76,7 +93,9 @@ No specific book may appear in code, tests or config:
 
 ## Contract
 
-In the "Relink job" section: live mode loads `HARDCOVER_API_KEY` from `BOOKNOOK_ENV_FILE` when absent, matching dry mode.
+In the "Relink job" section:
+- live mode loads `HARDCOVER_API_KEY` from `BOOKNOOK_ENV_FILE` when absent, matching dry mode;
+- the revert preview shows the status apply would set.
 
 # Acceptance criteria
 
