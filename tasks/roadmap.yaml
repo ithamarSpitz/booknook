@@ -2200,3 +2200,10 @@ sprints:
         file: tasks/sprint-79-relink-live-key/01-relink-live-hardcover-key.md
         stage: 1
         depends_on: []
+  S78-provider-failure-detail:
+    name: Relink provider_failure detail in skips, non-swallowing hint path, one end-of-run retry
+    tasks:
+      S78-T1:
+        file: tasks/sprint-78-provider-failure-detail/01-provider-failure-detail-retry.md
+        stage: 1
+        depends_on: []
