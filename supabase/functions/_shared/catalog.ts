@@ -414,7 +414,7 @@ async function tryMatch(
   try {
     return await operation();
   } catch (error) {
-    recordFailure(failures, "hardcover", error);
+    recordFailure(failures, providerFromError(error, "resolve"), error);
     return null;
   }
 }
@@ -494,11 +494,30 @@ export type FailureProvider =
   | "nli"
   | "wiktionary"
   | "sound"
-  | "db";
+  | "db"
+  | "search"
+  | "resolve";
 
 export type ProviderFailure = { provider: FailureProvider; error: string };
 
 type FailureTracker = { count: number; details: ProviderFailure[] };
+
+export function providerFromError(
+  error: unknown,
+  fallback: "search" | "resolve",
+): FailureProvider {
+  const message = String((error as Error)?.message ?? error).toLowerCase();
+  if (/hardcover\.app|hardcover_api_key|\bhardcover\b/.test(message)) {
+    return "hardcover";
+  }
+  if (/wiktionary\.org/.test(message)) return "wiktionary";
+  if (/(?:wikidata|wikimedia|wikipedia)\.org/.test(message)) {
+    return "wikidata";
+  }
+  if (/nli\.alma\.exlibrisgroup\.com|nli\.org\.il/.test(message)) return "nli";
+  if (/simania\.co\.il/.test(message)) return "simania";
+  return fallback;
+}
 
 function recordFailure(
   failures: FailureTracker,

@@ -81,12 +81,13 @@ export interface RelinkPlanReport {
     { rule: string; route: string | null; action: RelinkAction; count: number }
   >;
   provider_stats: Record<string, unknown>;
+  retried: { attempted: number; recovered: number };
 }
 
 export interface RelinkSkipRow {
   work_id: string;
   reason: string;
-  evidence: string | null;
+  evidence: string | Record<string, unknown> | null;
   route: string | null;
   run_id: string;
 }
@@ -174,6 +175,7 @@ export interface RelinkPlannerDeps {
   match(work: RelinkWork): Promise<MatchResult>;
   audit(work: RelinkWork, edition: EditionRow): Promise<AuditDecision>;
   providerStats?: () => Record<string, unknown>;
+  sleep?: (milliseconds: number) => Promise<void>;
 }
 
 export function routeName(route: MatchResult["route"]): string | null {
@@ -202,6 +204,11 @@ export function countKey(
 
 function increment(target: Record<string, number>, key: string, by = 1): void {
   target[key] = (target[key] ?? 0) + by;
+}
+
+function decrement(target: Record<string, number>, key: string): void {
+  if ((target[key] ?? 0) <= 1) delete target[key];
+  else target[key]--;
 }
 
 function proposalRow(
@@ -275,6 +282,20 @@ function evidenceClass(
   return typeof evidence === "string" ? evidence : String(evidence);
 }
 
+function skipEvidence(
+  matched: MatchResult,
+): string | Record<string, unknown> | null {
+  if (matched.skipped === "provider_failure") {
+    return {
+      failures: matched.failures.slice(0, 5).map((failure) => ({
+        ...failure,
+        error: failure.error.slice(0, 200),
+      })),
+    };
+  }
+  return evidenceClass(matched.evidence);
+}
+
 function pageStop(
   error: unknown,
 ): { code: 6 | 7 | 8; reason: string } | null {
@@ -298,8 +319,18 @@ export async function buildRelinkPlan(
   const processed: string[] = [];
   const workSkipInfo = new Map<
     string,
-    { reason: string; evidence: string | null; route: string | null }
+    {
+      reason: string;
+      evidence: string | Record<string, unknown> | null;
+      route: string | null;
+    }
   >();
+  const retryWorks: Array<{
+    work: RelinkWork;
+    approved: Array<{ edition: EditionRow; reason: Reason }>;
+  }> = [];
+  let retriedAttempted = 0;
+  let retriedRecovered = 0;
   let seen = 0;
   let stopped: number | null = null;
   let activeWorkId: string | null = null;
@@ -313,7 +344,7 @@ export async function buildRelinkPlan(
   const noteWorkSkip = (
     workId: string,
     reason: string,
-    evidence: string | null,
+    evidence: string | Record<string, unknown> | null,
     route: string | null,
   ) => {
     workSkipInfo.set(workId, { reason, evidence, route });
@@ -426,10 +457,19 @@ export async function buildRelinkPlan(
         } else {
           const reason = matched.skipped ?? "no_candidate";
           increment(skipped, reason);
+          if (reason === "provider_failure") {
+            retryWorks.push({
+              work,
+              approved: approved.map(({ edition, reason }) => ({
+                edition,
+                reason,
+              })),
+            });
+          }
           noteWorkSkip(
             work.id,
             reason,
-            evidenceClass(matched.evidence),
+            skipEvidence(matched),
             routeName(matched.route),
           );
         }
@@ -451,6 +491,85 @@ export async function buildRelinkPlan(
     if (activeWorkId !== null) {
       increment(skipped, stop.reason);
       noteWorkSkip(activeWorkId, stop.reason, null, null);
+    }
+  }
+
+  if (stopped === null && retryWorks.length > 0) {
+    await (deps.sleep ??
+      ((milliseconds) =>
+        new Promise<void>((resolve) => setTimeout(resolve, milliseconds))))(
+        60_000,
+      );
+    for (const { work, approved } of retryWorks) {
+      if (deps.budget && await deps.budget.beforeWork()) {
+        stopped = 4;
+        break;
+      }
+      activeWorkId = work.id;
+      retriedAttempted++;
+      let matched: MatchResult;
+      try {
+        matched = await deps.match(work);
+      } catch (error) {
+        const stop = pageStop(error);
+        if (stop === null) throw error;
+        stopped = stop.code;
+        decrement(skipped, "provider_failure");
+        increment(skipped, stop.reason);
+        noteWorkSkip(work.id, stop.reason, null, null);
+        deps.budget?.recordWorkProcessed();
+        activeWorkId = null;
+        break;
+      }
+      for (const failure of matched.failures) {
+        increment(providerStats, failure.provider);
+      }
+      decrement(skipped, "provider_failure");
+      if (matched.proposal) {
+        retriedRecovered++;
+        workSkipInfo.delete(work.id);
+        if (
+          matched.proposal.edition.resolve_status === "unlinked" &&
+          work.match_state !== null &&
+          work.match_state.matcher_version >= deps.matcherVersion
+        ) {
+          increment(skipped, "unlinked_current_version");
+          noteWorkSkip(
+            work.id,
+            "unlinked_current_version",
+            skipEvidence(matched),
+            routeName(matched.route),
+          );
+        } else {
+          const row = proposalRow(
+            work,
+            matched,
+            deps.matcherVersion,
+            deps.runId,
+            approved.length > 0 ? "relink" : "link",
+            approved.some((item) =>
+              item.edition.simania_id === matched.proposal?.simania_id
+            ),
+          );
+          if (
+            row &&
+            !(row.work_id_before === row.work_id_after &&
+              row.status_before === row.status_after)
+          ) rows.push(row);
+        }
+      } else {
+        const reason = matched.skipped ?? "no_candidate";
+        if (reason !== "provider_failure") retriedRecovered++;
+        increment(skipped, reason);
+        noteWorkSkip(
+          work.id,
+          reason,
+          skipEvidence(matched),
+          routeName(matched.route),
+        );
+      }
+      deps.budget?.recordWorkProcessed();
+      activeWorkId = null;
     }
   }
 
@@ -533,6 +652,7 @@ export async function buildRelinkPlan(
         failures: providerStats,
         ...(deps.providerStats?.() ?? {}),
       },
+      retried: { attempted: retriedAttempted, recovered: retriedRecovered },
     },
     processed_work_ids: processed,
     stopped,

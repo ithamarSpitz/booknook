@@ -1,16 +1,14 @@
 import {
   type FailureProvider,
   type ProviderFailure,
+  providerFromError,
   type ResolveMatchResult,
 } from "../catalog.ts";
 import { nameKey } from "../authors.ts";
 import type { HardcoverBook } from "../hardcover.ts";
 import type { EditionRow } from "../types.ts";
 import { normalize } from "../utils.ts";
-import {
-  authorAgreesWithWork,
-  authorVariants,
-} from "./author.ts";
+import { authorAgreesWithWork, authorVariants } from "./author.ts";
 import {
   decideMissedTranslation,
   type EvidenceClass,
@@ -19,9 +17,7 @@ import {
 import { sameAuthorSkeleton } from "./nli-names.ts";
 import { sameOrSubtitle, titleVerdict } from "./title-rules.ts";
 
-export type {
-  EvidenceClass,
-} from "./decide.ts";
+export type { EvidenceClass } from "./decide.ts";
 
 export type RematchVia = "forward" | "reverse" | "dictionary" | "author_books";
 export type RematchStatus = "wikidata" | "nli" | "fuzzy" | "dictionary";
@@ -91,7 +87,9 @@ export interface RematchSearchDeps {
     query: string,
     limit: number,
     offset: number,
-  ): Promise<{ id?: unknown; bookId?: unknown; title: string; author?: string }[]>;
+  ): Promise<
+    { id?: unknown; bookId?: unknown; title: string; author?: string }[]
+  >;
   originals(title: string, hebrewAuthor: string): Promise<string[]>;
   prefetchOriginals?(titles: string[]): Promise<void>;
   siblingTitles?(englishAuthor: string, workTitle: string): Promise<string[]>;
@@ -102,12 +100,19 @@ export interface MatchWorkDeps {
   work: RematchWork;
   /** Shared collector for provider failures (including search dep wrappers). */
   failures: ProviderFailure[];
+  /** Relink uses raw providers; legacy callers already capture provider errors. */
+  failureCapture?: "matcher" | "caller";
   search: RematchSearchDeps;
   findCandidates(
     work: RematchWork,
     search: RematchSearchDeps,
   ): Promise<
-    { candidates: Candidate[]; authorBooks: AuthorBook[]; failed: boolean }
+    {
+      candidates: Candidate[];
+      authorBooks: AuthorBook[];
+      failed: boolean;
+      failure?: ProviderFailure;
+    }
   >;
   confirmCandidate(
     work: RematchWork,
@@ -207,12 +212,27 @@ export async function matchWork(deps: MatchWorkDeps): Promise<MatchResult> {
   let duplicateOf: number | null = null;
 
   const rememberFailure = (provider: FailureProvider, error: unknown) => {
-    failures.push(failureDetail(provider, error));
+    const detail = failureDetail(provider, error);
+    if (
+      deps.failureCapture !== "matcher" ||
+      !failures.some((failure) =>
+        failure.provider === detail.provider && failure.error === detail.error
+      )
+    ) failures.push(detail);
   };
 
-  const { candidates, authorBooks, failed: searchFailed } = await deps
-    .findCandidates(work, deps.search);
-  let anyFailed = searchFailed;
+  const searchResult = await deps.findCandidates(work, deps.search);
+  const { candidates, authorBooks, failed: searchFailed } = searchResult;
+  if (
+    deps.failureCapture === "matcher" &&
+    searchResult.failure &&
+    !failures.some((failure) =>
+      failure.provider === searchResult.failure?.provider &&
+      failure.error === searchResult.failure?.error
+    )
+  ) failures.push(searchResult.failure);
+  let anyFailed = searchFailed ||
+    (deps.failureCapture === "matcher" && failures.length > 0);
   let rejected = false;
   let authorMismatch = false;
   let linkedElsewhere = false;
@@ -376,7 +396,9 @@ export async function matchWork(deps: MatchWorkDeps): Promise<MatchResult> {
             book: {
               id: work.hardcover_id,
               title: work.original_title,
-              cached_contributors: (work.original_authors ?? []).map((name) => ({
+              cached_contributors: (work.original_authors ?? []).map((
+                name,
+              ) => ({
                 author: { name },
               })),
             },
@@ -415,13 +437,61 @@ export async function matchWork(deps: MatchWorkDeps): Promise<MatchResult> {
       }
       return names;
     };
-    const measure: MeasureProviders = {
+    const capture = async <T>(
+      provider: FailureProvider | ((error: unknown) => FailureProvider),
+      operation: () => Promise<T>,
+    ): Promise<T> => {
+      try {
+        return await operation();
+      } catch (error) {
+        rememberFailure(
+          typeof provider === "function" ? provider(error) : provider,
+          error,
+        );
+        throw error;
+      }
+    };
+    const callerMeasure: MeasureProviders = {
       ...deps.measure,
       hebrewNames: deps.measure.hebrewNames
-        ? (name) =>
-          deps.measure.hebrewNames!(name).then(recordNames)
+        ? (name) => deps.measure.hebrewNames!(name).then(recordNames)
         : undefined,
     };
+    const measure: MeasureProviders = deps.failureCapture !== "matcher"
+      ? callerMeasure
+      : {
+        ...deps.measure,
+        searchBooks: (...args) =>
+          capture("simania", () => deps.measure.searchBooks(...args)),
+        nliOriginal: (...args) =>
+          capture("nli", () => deps.measure.nliOriginal(...args)),
+        wikidataOriginal: (...args) =>
+          capture("wikidata", () => deps.measure.wikidataOriginal(...args)),
+        pageOriginal: deps.measure.pageOriginal
+          ? (id) => capture("simania", () => deps.measure.pageOriginal!(id))
+          : undefined,
+        nliAuthor: deps.measure.nliAuthor
+          ? (name) => capture("nli", () => deps.measure.nliAuthor!(name))
+          : undefined,
+        siblingTitles: deps.measure.siblingTitles
+          ? (...args) =>
+            capture("db", () => deps.measure.siblingTitles!(...args))
+          : undefined,
+        hebrewNames: deps.measure.hebrewNames
+          ? (name) =>
+            capture(
+              (error) => providerFromError(error, "search"),
+              () => deps.measure.hebrewNames!(name),
+            ).then(recordNames)
+          : undefined,
+        hebrewAuthor: deps.measure.hebrewAuthor
+          ? (name) =>
+            capture(
+              (error) => providerFromError(error, "search"),
+              () => deps.measure.hebrewAuthor!(name),
+            )
+          : undefined,
+      };
     const decision = await decideMissedTranslation(
       {
         original_title: work.original_title,
@@ -467,15 +537,17 @@ export async function matchWork(deps: MatchWorkDeps): Promise<MatchResult> {
             book: {
               id: work.hardcover_id,
               title: work.original_title,
-              cached_contributors: (work.original_authors ?? []).map((name) => ({
+              cached_contributors: (work.original_authors ?? []).map((
+                name,
+              ) => ({
                 author: { name },
               })),
             },
           };
           if (decision.book) {
             authorBooksPageBridged = deps.pageBridgedBooks?.has(
-                decision.book.simania_id,
-              ) ?? false;
+              decision.book.simania_id,
+            ) ?? false;
           }
         }
       }

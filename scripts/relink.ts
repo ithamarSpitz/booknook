@@ -7,15 +7,21 @@ import { nameKey } from "../supabase/functions/_shared/authors.ts";
 import {
   nliHebrew,
   nliOriginal,
-  wikidataHebrew,
   wikidataHebrewAuthors,
   wikidataHebrewAuthorStrict,
+  wikidataHebrewLookup,
   wikidataOriginal,
   wikidataOriginals,
   wiktionaryGlosses,
 } from "../supabase/functions/_shared/bridges.ts";
-import { resolveMatch } from "../supabase/functions/_shared/catalog.ts";
-import { hardcoverHebrewEdition } from "../supabase/functions/_shared/hardcover.ts";
+import {
+  type ProviderFailure,
+  resolveMatch,
+} from "../supabase/functions/_shared/catalog.ts";
+import {
+  type HardcoverBook,
+  hardcoverHebrewEdition,
+} from "../supabase/functions/_shared/hardcover.ts";
 import {
   matchWork,
   type MatchWorkDeps,
@@ -161,6 +167,7 @@ export interface RunDeps {
   >;
   hardcoverRemaining?: () => Promise<number | null>;
   hardcoverBudgetTracker?: RelinkBudgetTracker;
+  sleep: (milliseconds: number) => Promise<void>;
   writeArtifacts: (dir: string, result: RelinkPlanResult) => Promise<void>;
   readArtifact: (path: string) => Promise<Artifact>;
   applyRow: (sql: Sql, row: RelinkPlanRow, matchedAt: Date) => Promise<void>;
@@ -399,15 +406,16 @@ async function defaultMatchDeps(
     if (nli?.title) found.add(nli.title);
     return [...found];
   };
+  const failures: ProviderFailure[] = [];
   const search = {
     hebrewHint: (target: RelinkWork) =>
-      defaultHebrewHint({
+      relinkHebrewHint({
         id: target.hardcover_id,
         title: target.original_title,
         cached_contributors: (target.original_authors ?? []).map((name) => ({
           author: { name },
         })),
-      }, { wikidataHebrew, nliHebrew, hardcoverHebrewEdition }),
+      }, failures),
     matchHebrewBook: async (title: string, author: string) =>
       simaniaIdOf(await matchHebrewBook(title, author)) ?? null,
     hebrewNames,
@@ -425,7 +433,8 @@ async function defaultMatchDeps(
   };
   const pageBridgedBooks = new Set<number>();
   return {
-    failures: [],
+    failures,
+    failureCapture: "matcher",
     search,
     findCandidates,
     confirmCandidate,
@@ -485,6 +494,33 @@ async function defaultMatchDeps(
         hebrewNames({ ...work, original_authors: [name] }),
     },
   };
+}
+
+export async function relinkHebrewHint(
+  book: HardcoverBook,
+  failures: ProviderFailure[],
+  bridges: {
+    wikidataHebrewLookup: typeof wikidataHebrewLookup;
+    nliHebrew: typeof nliHebrew;
+    hardcoverHebrewEdition: typeof hardcoverHebrewEdition;
+  } = { wikidataHebrewLookup, nliHebrew, hardcoverHebrewEdition },
+) {
+  return await defaultHebrewHint(book, {
+    wikidataHebrew: (title, author = "") =>
+      bridges.wikidataHebrewLookup(title, author),
+    nliHebrew: bridges.nliHebrew,
+    hardcoverHebrewEdition: async (workId) => {
+      try {
+        return await bridges.hardcoverHebrewEdition(workId);
+      } catch (error) {
+        failures.push({
+          provider: "hardcover",
+          error: String((error as Error)?.message ?? error).slice(0, 200),
+        });
+        throw error;
+      }
+    },
+  });
 }
 
 async function connectLive(
@@ -716,6 +752,8 @@ export const runDefaults: RunDeps = {
   readArtifact,
   applyRow,
   applyState,
+  sleep: (milliseconds) =>
+    new Promise<void>((resolve) => setTimeout(resolve, milliseconds)),
   unlinkRules: UNLINK_RULES,
   log: console.log,
   error: console.error,
@@ -816,6 +854,7 @@ export async function main(
         cache: cacheStats,
         page: defaultSession.page.stats(),
       }),
+      sleep: deps.sleep,
     });
     const artifactResult = matchStateAbsent
       ? {
