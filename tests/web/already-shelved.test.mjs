@@ -17,6 +17,9 @@ const saved = {
   addEventListener: globalThis.addEventListener,
   removeEventListener: globalThis.removeEventListener,
   CustomEvent: globalThis.CustomEvent,
+  IntersectionObserver: globalThis.IntersectionObserver,
+  innerWidth: globalThis.innerWidth,
+  innerHeight: globalThis.innerHeight,
 };
 
 afterEach(() => {
@@ -128,6 +131,10 @@ function installDom(tile = null, reduced = false) {
   return document;
 }
 
+async function flushMicrotasks() {
+  for (let index = 0; index < 8; index += 1) await Promise.resolve();
+}
+
 function recommendationOverlay(document) {
   const overlay = element("div");
   const actions = element("div");
@@ -181,6 +188,87 @@ describe("already-shelved dialog", () => {
 });
 
 describe("show existing book", () => {
+  it("waits for at least 90% visibility and keeps the highlight for at least 700ms", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 1000 });
+    let left = -20;
+    const row = element();
+    row.getBoundingClientRect = () => ({ top: 0, right: 100, bottom: 100, left: 0, width: 100, height: 100 });
+    const tile = element();
+    tile.parentElement = row;
+    tile.closest = () => row;
+    tile.getBoundingClientRect = () => ({ top: 0, right: left + 100, bottom: 100, left, width: 100, height: 100 });
+    installDom(tile);
+    globalThis.innerWidth = 100;
+    globalThis.innerHeight = 100;
+
+    const shown = showBookOnShelf(ctxFor(), { simaniaId: 701, shelfId: "shelf-old" });
+    await flushMicrotasks();
+    t.mock.timers.tick(25);
+    await flushMicrotasks();
+    assert.equal(tile.classList.contains("found-flash"), false);
+    left = 0;
+    t.mock.timers.tick(25);
+    await flushMicrotasks();
+    assert.equal(tile.classList.contains("found-flash"), true);
+    const highlightedAt = Date.now();
+    tile.dispatch("animationend");
+    t.mock.timers.tick(699);
+    assert.equal(tile.classList.contains("found-flash"), true);
+    t.mock.timers.tick(11);
+    assert.equal(await shown, true);
+    assert.ok(Date.now() - highlightedAt >= 700);
+  });
+
+  it("falls back with at least 700ms remaining inside the two-second budget", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 2000 });
+    const row = element();
+    row.getBoundingClientRect = () => ({ top: 0, right: 100, bottom: 100, left: 0, width: 100, height: 100 });
+    const tile = element();
+    tile.parentElement = row;
+    tile.closest = () => row;
+    tile.getBoundingClientRect = () => ({ top: 0, right: 200, bottom: 100, left: 100, width: 100, height: 100 });
+    installDom(tile);
+    globalThis.innerWidth = 100;
+    globalThis.innerHeight = 100;
+    const startedAt = Date.now();
+
+    const shown = showBookOnShelf(ctxFor(), { simaniaId: 701, shelfId: "shelf-old" });
+    await flushMicrotasks();
+    t.mock.timers.tick(1259);
+    await flushMicrotasks();
+    assert.equal(tile.classList.contains("found-flash"), false);
+    t.mock.timers.tick(1);
+    await flushMicrotasks();
+    assert.equal(tile.classList.contains("found-flash"), true);
+    const highlightedAt = Date.now();
+    t.mock.timers.tick(710);
+    assert.equal(await shown, true);
+    assert.ok(Date.now() - highlightedAt >= 700);
+    assert.ok(Date.now() - startedAt <= 2000);
+  });
+
+  it("highlights immediately after an instant reduced-motion scroll is in view", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 3000 });
+    let left = 100;
+    const row = element();
+    row.getBoundingClientRect = () => ({ top: 0, right: 100, bottom: 100, left: 0, width: 100, height: 100 });
+    const tile = element();
+    tile.parentElement = row;
+    tile.closest = () => row;
+    tile.getBoundingClientRect = () => ({ top: 0, right: left + 100, bottom: 100, left, width: 100, height: 100 });
+    tile.scrollIntoView = (options) => { tile.scrollOptions = options; left = 0; };
+    installDom(tile, true);
+    globalThis.innerWidth = 100;
+    globalThis.innerHeight = 100;
+
+    const shown = showBookOnShelf(ctxFor(), { simaniaId: 701, shelfId: "shelf-old" });
+    await flushMicrotasks();
+    assert.equal(tile.classList.contains("found-flash"), true);
+    assert.equal(tile.scrollOptions.behavior, "auto");
+    t.mock.timers.tick(710);
+    assert.equal(await shown, true);
+  });
+
   it("scrolls inline nearest, highlights, then removes the highlight", async () => {
     const tile = element();
     installDom(tile);

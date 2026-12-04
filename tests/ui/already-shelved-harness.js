@@ -71,13 +71,51 @@ function markTime(name) {
   return performance.getEntriesByName(name).at(-1)?.startTime ?? null;
 }
 
+function visibleFraction(tile) {
+  const tileRect = tile.getBoundingClientRect();
+  const rowRect = tile.closest(".row").getBoundingClientRect();
+  const left = Math.max(tileRect.left, rowRect.left, 0);
+  const right = Math.min(tileRect.right, rowRect.right, innerWidth);
+  const top = Math.max(tileRect.top, rowRect.top, 0);
+  const bottom = Math.min(tileRect.bottom, rowRect.bottom, innerHeight);
+  return Math.max(0, right - left) * Math.max(0, bottom - top)
+    / (tileRect.width * tileRect.height);
+}
+
+let highlightMetrics = null;
+
+function readHighlightMetrics() {
+  if (highlightMetrics) return highlightMetrics;
+  const highlighted = document.querySelector(".book.found-flash");
+  if (!highlighted) return null;
+  const styles = getComputedStyle(highlighted);
+  const insetShadow = /\binset\b/.test(styles.boxShadow);
+  const insetOutline = styles.outlineStyle !== "none"
+    && Number.parseFloat(styles.outlineWidth) > 0
+    && Number.parseFloat(styles.outlineOffset) <= 0;
+  highlightMetrics = {
+    visible: visibleFraction(highlighted),
+    ring: insetShadow || insetOutline ? "unclipped" : "clipped",
+  };
+  window.__highlightMetrics = highlightMetrics;
+  return highlightMetrics;
+}
+
+const highlightObserver = new MutationObserver(() => readHighlightMetrics());
+highlightObserver.observe(document.documentElement, {
+  attributes: true,
+  attributeFilter: ["class"],
+  subtree: true,
+});
+
 function report() {
   const start = markTime(SHOW_START_MARK);
   const highlightStart = markTime(HIGHLIGHT_START_MARK);
   const end = markTime(HIGHLIGHT_END_MARK);
+  const metrics = highlightStart == null ? null : readHighlightMetrics();
   const text = start == null
     ? "ממתין"
-    : `scroll=${highlightStart == null ? "…" : Math.round(highlightStart - start)}ms total=${end == null ? "…" : Math.round(end - start)}ms`;
+    : `scroll=${highlightStart == null ? "…" : Math.round(highlightStart - start)}ms total=${end == null ? "…" : Math.round(end - start)}ms${metrics ? ` visible=${metrics.visible.toFixed(2)} ring=${metrics.ring}` : ""}`;
   document.getElementById("timings").textContent = text;
   document.title = text;
   if (end == null) requestAnimationFrame(report);
@@ -127,12 +165,13 @@ if (actionFlow === "same") {
 }
 
 if (step !== "before") {
+  if (actionFlow === "same") report();
   const dialog = await openAlreadyShelvedDialog({ targetShelfId, existing, ctx });
   if (step === "after" && dialog) {
     const buttons = dialog.querySelectorAll("button");
     buttons[actionFlow === "move" ? 1 : 0].click();
   }
-  if (actionFlow === "same" || (step === "after" && actionFlow === "show")) report();
+  if (step === "after" && actionFlow === "show") report();
   if (step === "after" && actionFlow === "move") {
     const deadline = performance.now() + 2000;
     const reportMove = () => {

@@ -14,7 +14,10 @@ export const SHOW_START_MARK = "already-shelved-show-start";
 export const HIGHLIGHT_START_MARK = "already-shelved-highlight-start";
 export const HIGHLIGHT_END_MARK = "already-shelved-highlight-end";
 const FIND_TIMEOUT_MS = 700;
-const HIGHLIGHT_TIMEOUT_MS = 1050;
+const TOTAL_REVEAL_TIMEOUT_MS = 1970;
+const MIN_HIGHLIGHT_MS = 710;
+const VISIBILITY_POLL_MS = 25;
+const UNMEASURABLE_FALLBACK_MS = 650;
 
 function mark(name) {
   if (typeof performance !== "undefined" && typeof performance.mark === "function") {
@@ -104,6 +107,79 @@ function scrollToTile(tile, behavior) {
   }
 }
 
+function rectOf(node) {
+  if (!node || typeof node.getBoundingClientRect !== "function") return null;
+  const rect = node.getBoundingClientRect();
+  const width = Number(rect.width ?? (rect.right - rect.left));
+  const height = Number(rect.height ?? (rect.bottom - rect.top));
+  if (!(width > 0) || !(height > 0)) return null;
+  return { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left, width, height };
+}
+
+function tileVisibleFraction(tile) {
+  const tileRect = rectOf(tile);
+  const row = tile?.closest?.(".row") ?? tile?.parentElement;
+  const rowRect = rectOf(row);
+  if (!tileRect || !rowRect) return null;
+  const viewportWidth = Number(globalThis.innerWidth ?? document.documentElement?.clientWidth);
+  const viewportHeight = Number(globalThis.innerHeight ?? document.documentElement?.clientHeight);
+  if (!(viewportWidth > 0) || !(viewportHeight > 0)) return null;
+  const left = Math.max(tileRect.left, rowRect.left, 0);
+  const right = Math.min(tileRect.right, rowRect.right, viewportWidth);
+  const top = Math.max(tileRect.top, rowRect.top, 0);
+  const bottom = Math.min(tileRect.bottom, rowRect.bottom, viewportHeight);
+  return Math.max(0, right - left) * Math.max(0, bottom - top)
+    / (tileRect.width * tileRect.height);
+}
+
+function waitUntilTileVisible(getTile, initialTile, deadline) {
+  let tile = initialTile;
+  if ((tileVisibleFraction(tile) ?? 0) >= 0.9) return Promise.resolve(tile);
+
+  return new Promise((resolve) => {
+    let observer = null;
+    let settled = false;
+    const eventTargets = new Set();
+    let pollTimer;
+    let fallbackTimer;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearInterval(pollTimer);
+      clearTimeout(fallbackTimer);
+      observer?.disconnect?.();
+      for (const target of eventTargets) target.removeEventListener?.("scrollend", check);
+      resolve(tile);
+    };
+    const observe = (next) => {
+      if (next === tile) return;
+      observer?.unobserve?.(tile);
+      tile = next;
+      observer?.observe?.(tile);
+    };
+    const check = () => {
+      const current = getTile();
+      if (current && current !== tile) {
+        observe(current);
+        scrollToTile(tile, "auto");
+      }
+      if ((tileVisibleFraction(tile) ?? 0) >= 0.9) finish();
+    };
+    if (typeof IntersectionObserver === "function") {
+      observer = new IntersectionObserver(check, { threshold: 0.9 });
+      observer.observe(tile);
+    }
+    const row = tile?.closest?.(".row") ?? tile?.parentElement;
+    for (const target of [row, document, globalThis]) {
+      if (!target || eventTargets.has(target)) continue;
+      eventTargets.add(target);
+      target.addEventListener?.("scrollend", check);
+    }
+    pollTimer = setInterval(check, VISIBILITY_POLL_MS);
+    fallbackTimer = setTimeout(finish, Math.max(0, deadline - Date.now()));
+  });
+}
+
 // Every asynchronous preparation shares this deadline, including redraws that
 // may load data. A late completion must never start an overdue reveal.
 async function beforeDeadline(action, deadline) {
@@ -123,8 +199,10 @@ async function beforeDeadline(action, deadline) {
 /** Navigate to the authoritative shelf, reveal its edition and briefly highlight it. */
 export async function showBookOnShelf(ctx, { simaniaId, shelfId }) {
   mark(SHOW_START_MARK);
-  const deadline = Date.now() + FIND_TIMEOUT_MS;
-  const endDeadline = deadline + HIGHLIGHT_TIMEOUT_MS;
+  const startedAt = Date.now();
+  const deadline = startedAt + FIND_TIMEOUT_MS;
+  const highlightDeadline = startedAt + TOTAL_REVEAL_TIMEOUT_MS - MIN_HIGHLIGHT_MS;
+  const endDeadline = startedAt + TOTAL_REVEAL_TIMEOUT_MS;
   if (typeof document === "undefined") return false;
   const exact = { simania_id: Number(simaniaId), shelf_id: String(shelfId) };
   const root = document.getElementById?.("screen-library");
@@ -164,13 +242,27 @@ export async function showBookOnShelf(ctx, { simaniaId, shelfId }) {
   const reduced = typeof matchMedia === "function"
     && matchMedia("(prefers-reduced-motion: reduce)").matches;
   scrollToTile(tile, reduced ? "auto" : "smooth");
+  const initialVisibleFraction = tileVisibleFraction(tile);
+  if (!(reduced && initialVisibleFraction == null)) {
+    const visibilityDeadline = initialVisibleFraction == null
+      && typeof IntersectionObserver !== "function"
+      ? Math.min(highlightDeadline, startedAt + UNMEASURABLE_FALLBACK_MS)
+      : highlightDeadline;
+    tile = await waitUntilTileVisible(
+      () => document.querySelector(selector),
+      tile,
+      visibilityDeadline,
+    );
+  }
   tile.classList.add("found-flash");
   mark(HIGHLIGHT_START_MARK);
+  const highlightedAt = Date.now();
 
   await new Promise((resolve) => {
     let done = false;
+    let minimumElapsed = false;
     const finish = () => {
-      if (done) return;
+      if (done || !minimumElapsed) return;
       done = true;
       clearTimeout(timer);
       clearInterval(repaintTimer);
@@ -192,7 +284,10 @@ export async function showBookOnShelf(ctx, { simaniaId, shelfId }) {
       tile.classList.add("found-flash");
       tile.addEventListener?.("animationend", finish, { once: true });
     }, 25);
-    const timer = setTimeout(finish, Math.min(HIGHLIGHT_TIMEOUT_MS, endDeadline - Date.now()));
+    const timer = setTimeout(() => {
+      minimumElapsed = true;
+      finish();
+    }, Math.max(0, Math.min(highlightedAt + MIN_HIGHLIGHT_MS, endDeadline) - Date.now()));
   });
   return true;
 }

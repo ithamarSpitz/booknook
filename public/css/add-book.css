@@ -192,14 +192,13 @@
 }
 
 .book.found-flash {
-  animation: found-flash 900ms ease-out;
-  outline: 3px solid #b06f32;
-  outline-offset: 4px;
+  animation: found-flash 700ms ease-out;
+  box-shadow: inset 0 0 0 3px #b06f32;
 }
 
 @keyframes found-flash {
-  from { box-shadow: 0 0 0 8px rgba(176, 111, 50, 0.35); }
-  to { box-shadow: 0 0 0 0 rgba(176, 111, 50, 0); }
+  0%, 55% { box-shadow: inset 0 0 0 3px #b06f32; }
+  100% { box-shadow: inset 0 0 0 3px rgba(176, 111, 50, 0.3); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -209,7 +208,7 @@
 
   .book.found-flash {
     animation: none;
-    box-shadow: none;
+    box-shadow: inset 0 0 0 3px #b06f32;
   }
 }
 
