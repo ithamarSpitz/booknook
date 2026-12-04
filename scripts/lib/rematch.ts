@@ -2,7 +2,11 @@ import {
   authors,
   type HardcoverBook,
 } from "../../supabase/functions/_shared/hardcover.ts";
-import type { ResolveMatchResult } from "../../supabase/functions/_shared/catalog.ts";
+import {
+  providerFromError,
+  type ProviderFailure,
+  type ResolveMatchResult,
+} from "../../supabase/functions/_shared/catalog.ts";
 import type { SimaniaBook } from "../../supabase/functions/_shared/simania.ts";
 import type { EditionRow } from "../../supabase/functions/_shared/types.ts";
 import { sameBook } from "../../supabase/functions/link-edition/index.ts";
@@ -69,7 +73,12 @@ export async function findCandidates(
   work: RematchWork,
   deps: RematchDeps,
 ): Promise<
-  { candidates: Candidate[]; authorBooks: AuthorBook[]; failed: boolean }
+  {
+    candidates: Candidate[];
+    authorBooks: AuthorBook[];
+    failed: boolean;
+    failure?: ProviderFailure;
+  }
 > {
   const candidates: Candidate[] = [];
   const authorBooks: AuthorBook[] = [];
@@ -143,8 +152,16 @@ export async function findCandidates(
       if (checked >= MAX_BOOKS) break;
     }
     return { candidates, authorBooks, failed: false };
-  } catch {
-    return { candidates, authorBooks, failed: true };
+  } catch (error) {
+    return {
+      candidates,
+      authorBooks,
+      failed: true,
+      failure: {
+        provider: providerFromError(error, "search"),
+        error: String((error as Error)?.message ?? error).slice(0, 200),
+      },
+    };
   }
 }
 

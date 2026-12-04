@@ -146,7 +146,7 @@ export async function wikidataHebrew(title: string, author = ""): Promise<Bridge
   }
 }
 
-async function wikidataHebrewLookup(title: string, author: string): Promise<Bridge | null> {
+export async function wikidataHebrewLookup(title: string, author: string): Promise<Bridge | null> {
   const url = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(title)}&language=en&uselang=en&type=item&limit=10&format=json&origin=*`;
   const response = await providerFetch(url);
   const candidates = (await wikidataField<Array<{ id: string; label?: string; description?: string }>>(response, "search"))
