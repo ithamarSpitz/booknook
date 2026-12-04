@@ -191,9 +191,15 @@
   cursor: pointer;
 }
 
-.book.found-flash {
-  animation: found-flash 700ms ease-out;
+.book.found-flash::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  aspect-ratio: 2 / 3;
+  pointer-events: none;
   box-shadow: inset 0 0 0 3px #b06f32;
+  animation: found-flash 700ms ease-out;
 }
 
 @keyframes found-flash {
@@ -206,7 +212,7 @@
     filter: none;
   }
 
-  .book.found-flash {
+  .book.found-flash::after {
     animation: none;
     box-shadow: inset 0 0 0 3px #b06f32;
   }

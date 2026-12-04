@@ -5,9 +5,22 @@ import {
   openAlreadyShelvedDialog,
 } from "../../public/js/already-shelved.js";
 
+const params = new URLSearchParams(location.search);
 const targetId = 1099;
 const sourceShelfId = "shelf-long";
 const targetShelfId = "shelf-target";
+const imageCoverSrc = `data:image/svg+xml,${encodeURIComponent(`
+  <svg xmlns="http://www.w3.org/2000/svg" width="132" height="198" viewBox="0 0 132 198">
+    <defs>
+      <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+        <stop stop-color="#71889a"/>
+        <stop offset="1" stop-color="#364e63"/>
+      </linearGradient>
+    </defs>
+    <rect width="132" height="198" fill="url(#g)"/>
+    <circle cx="66" cy="78" r="30" fill="#9bafbd" opacity=".55"/>
+  </svg>
+`)}`;
 const books = Array.from({ length: 26 }, (_, index) => ({
   simania_id: index === 25 ? targetId : 1000 + index,
   title: index === 25 ? "הספר שבקצה המדף" : `ספר בדיקה ${index + 1}`,
@@ -32,8 +45,11 @@ function libraryState(sourceBooks = books) {
 let state = libraryState();
 
 function tile(book) {
+  const cover = params.get("cover") === "image"
+    ? `<img class="cover" src="${imageCoverSrc}" alt="">`
+    : `<span class="cover cover-fallback">${book.title}</span>`;
   return `<div class="book" tabindex="0" data-simania-id="${book.simania_id}">
-    <span class="cover cover-fallback">${book.title}</span>
+    ${cover}
     <span class="t"><b>${book.title}</b><small>${book.author}</small></span>
   </div>`;
 }
@@ -84,19 +100,23 @@ function visibleFraction(tile) {
 
 let highlightMetrics = null;
 
+function formatRect(rect) {
+  return [rect.x, rect.y, rect.width, rect.height]
+    .map((value) => value.toFixed(2))
+    .join(",");
+}
+
 function readHighlightMetrics() {
-  if (highlightMetrics) return highlightMetrics;
   const highlighted = document.querySelector(".book.found-flash");
   if (!highlighted) return null;
-  const styles = getComputedStyle(highlighted);
-  const insetShadow = /\binset\b/.test(styles.boxShadow);
-  const insetOutline = styles.outlineStyle !== "none"
-    && Number.parseFloat(styles.outlineWidth) > 0
-    && Number.parseFloat(styles.outlineOffset) <= 0;
+  const coverRect = highlighted.querySelector(".cover").getBoundingClientRect();
+  const ringRect = formatRect(coverRect);
   highlightMetrics = {
     visible: visibleFraction(highlighted),
-    ring: insetShadow || insetOutline ? "unclipped" : "clipped",
+    ringRect,
   };
+  document.getElementById("timings").dataset.ringRect = ringRect;
+  document.title = `ring-rect=${ringRect}`;
   window.__highlightMetrics = highlightMetrics;
   return highlightMetrics;
 }
@@ -107,6 +127,7 @@ highlightObserver.observe(document.documentElement, {
   attributeFilter: ["class"],
   subtree: true,
 });
+document.addEventListener("scroll", readHighlightMetrics, true);
 
 function report() {
   const start = markTime(SHOW_START_MARK);
@@ -115,14 +136,13 @@ function report() {
   const metrics = highlightStart == null ? null : readHighlightMetrics();
   const text = start == null
     ? "ממתין"
-    : `scroll=${highlightStart == null ? "…" : Math.round(highlightStart - start)}ms total=${end == null ? "…" : Math.round(end - start)}ms${metrics ? ` visible=${metrics.visible.toFixed(2)} ring=${metrics.ring}` : ""}`;
+    : `scroll=${highlightStart == null ? "…" : Math.round(highlightStart - start)}ms total=${end == null ? "…" : Math.round(end - start)}ms${metrics ? ` visible=${metrics.visible.toFixed(2)} ring-rect=${metrics.ringRect}` : ""}`;
   document.getElementById("timings").textContent = text;
   document.title = text;
   if (end == null) requestAnimationFrame(report);
 }
 
 draw();
-const params = new URLSearchParams(location.search);
 const flow = params.get("flow") ?? "show";
 const staleFlow = flow === "show-stale" || flow === "move-stale";
 const actionFlow = flow.replace("-stale", "");
@@ -161,6 +181,7 @@ const existing = {
 if (actionFlow === "same") {
   state.shelves[0].books = state.shelves[0].books.filter((book) => book.simania_id !== targetId);
   state.shelves[1].books.push({ ...books.at(-1), shelf_id: targetShelfId, shelf_name: "מדף היעד", shelf_kind: "want" });
+  state.shelves = [state.shelves[1], state.shelves[0]];
   draw();
 }
 
