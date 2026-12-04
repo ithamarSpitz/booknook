@@ -2214,3 +2214,10 @@ sprints:
         file: tasks/sprint-76-pgtap-relink-role/01-pgtap-relink-role.md
         stage: 1
         depends_on: []
+  S81-found-highlight:
+    name: Already-shelved highlight starts when the tile is in view, inset ring (≥700 ms visible, ≤2 s total)
+    tasks:
+      S81-T1:
+        file: tasks/sprint-81-found-highlight/01-found-highlight-visible.md
+        stage: 1
+        depends_on: []
