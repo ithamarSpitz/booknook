@@ -2221,3 +2221,10 @@ sprints:
         file: tasks/sprint-81-found-highlight/01-found-highlight-visible.md
         stage: 1
         depends_on: []
+  S82-found-ring-visible:
+    name: Already-shelved ring drawn above the cover (::after), pixel-checked
+    tasks:
+      S82-T1:
+        file: tasks/sprint-82-found-ring-visible/01-found-ring-visible.md
+        stage: 1
+        depends_on: []
