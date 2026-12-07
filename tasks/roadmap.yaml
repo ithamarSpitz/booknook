@@ -2235,3 +2235,10 @@ sprints:
         file: tasks/sprint-83-pgtap-role-membership/01-pgtap-role-membership.md
         stage: 1
         depends_on: []
+  S84-pgtap-toplevel-dml:
+    name: pgTAP 14/15 data-modifying CTEs at top level (Deploy test-db)
+    tasks:
+      S84-T1:
+        file: tasks/sprint-84-pgtap-toplevel-dml/01-pgtap-toplevel-dml.md
+        stage: 1
+        depends_on: []
