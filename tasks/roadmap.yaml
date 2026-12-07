@@ -2242,3 +2242,10 @@ sprints:
         file: tasks/sprint-84-pgtap-toplevel-dml/01-pgtap-toplevel-dml.md
         stage: 1
         depends_on: []
+  S85-hebrew-original-evidence:
+    name: S-A — unbridged books excluded by Hebrew-original evidence (no translator, no set marker); every unbridged book must be excluded
+    tasks:
+      S85-T1:
+        file: tasks/sprint-85-hebrew-original-evidence/01-hebrew-original-evidence.md
+        stage: 1
+        depends_on: []
