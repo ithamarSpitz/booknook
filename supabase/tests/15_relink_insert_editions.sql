@@ -14,13 +14,13 @@ insert into public.works (id, original_title) values
 
 set local role relink_job;
 
-select is((
-  with added as (
-    insert into public.editions (simania_id, resolve_status, title)
-    values (920001, 'pending', 'Synthetic inserted edition')
-    returning 1
-  ) select count(*) from added
-), 1::bigint, 'the relink role inserts exactly one unlinked edition');
+with added as (
+  insert into public.editions (simania_id, resolve_status, title)
+  values (920001, 'pending', 'Synthetic inserted edition')
+  returning 1
+)
+select is(count(*), 1::bigint,
+  'the relink role inserts exactly one unlinked edition') from added;
 
 select throws_ok($$insert into public.editions
     (simania_id, work_id, resolve_status, title)

@@ -82,3 +82,29 @@ Deno.test("migrations do not grant relink_job membership", async () => {
     );
   }
 });
+
+Deno.test("data-modifying CTEs in pgTAP tests are top-level", async () => {
+  const tests = new URL("../../supabase/tests/", import.meta.url);
+  const dataModifyingCte =
+    /\bwith\s+[a-z_][a-z0-9_]*\s+as\s*\(\s*(?:insert|update|delete)\b/is;
+  // Heuristic: reject a DML CTE when `with` immediately follows an opening
+  // parenthesis, or when the CTE occurs anywhere inside a $$...$$ SQL string.
+  const nestedInParentheses =
+    /\(\s*with\s+[a-z_][a-z0-9_]*\s+as\s*\(\s*(?:insert|update|delete)\b/is;
+  const dollarQuotedStrings = /\$\$([\s\S]*?)\$\$/g;
+
+  for await (const entry of Deno.readDir(tests)) {
+    if (!entry.isFile || !entry.name.endsWith(".sql")) continue;
+    const sql = await Deno.readTextFile(new URL(entry.name, tests));
+    assert(
+      !nestedInParentheses.test(sql),
+      `${entry.name} nests a data-modifying CTE inside parentheses`,
+    );
+    for (const match of sql.matchAll(dollarQuotedStrings)) {
+      assert(
+        !dataModifyingCte.test(match[1]),
+        `${entry.name} puts a data-modifying CTE inside a $$...$$ string`,
+      );
+    }
+  }
+});
