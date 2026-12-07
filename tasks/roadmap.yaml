@@ -2228,3 +2228,10 @@ sprints:
         file: tasks/sprint-82-found-ring-visible/01-found-ring-visible.md
         stage: 1
         depends_on: []
+  S83-pgtap-role-membership:
+    name: Test-only relink_job membership grant in pgTAP 14/15 (Deploy test-db failure)
+    tasks:
+      S83-T1:
+        file: tasks/sprint-83-pgtap-role-membership/01-pgtap-role-membership.md
+        stage: 1
+        depends_on: []
