@@ -47,10 +47,9 @@ No specific book may appear in code, tests or config:
 
 1. **In `supabase/tests/14_link_changes.sql` and `15_relink_insert_editions.sql`,** inside the existing `begin; … rollback;` and **before the first `set local role relink_job;`**, add `grant relink_job to current_user;` with a comment: test-only, rolled back by the final rollback; the test DB user isn't a member of relink_job.
    - Put it next to the existing S76 `grant usage on schema extensions to relink_job;` line.
-   - **Admin on the role:** `relink_job` is created by the migration `20261203000100_link_changes.sql`, run by `postgres`.
-     - On PostgreSQL 16+ (the Supabase CLI default), the creating role holds ADMIN OPTION on the roles it creates, so `postgres` can grant membership to itself.
-     - Verify the CLI's Postgres major version from `supabase/config.toml` (`[db] major_version`), read-only; don't edit it.
-     - If it's < 16, or the creator wouldn't hold admin, STOP and report rather than guessing another role.
+   - **Admin on the role:** `relink_job` is created by the migration `20261203000100_link_changes.sql`, run by `postgres`. The Supabase CLI test DB is PostgreSQL **15** (`supabase/config.toml` `[db] major_version = 15`; don't edit it).
+     - On PG15, a role with **CREATEROLE** may grant membership in any non-superuser role, and Supabase's `postgres` has CREATEROLE. So `grant relink_job to current_user;` is expected to work.
+     - If the repo shows otherwise (e.g. relink_job is created as a superuser, or postgres lacks CREATEROLE in the migrations/seed), STOP and report rather than guessing another role.
 2. **Extend `tests/functions/pgtap-relink-role.test.ts`:** for both files, assert that the membership grant `grant relink_job to current_user;` appears **before** the first `set local role relink_job;`, and **inside** begin…rollback.
    - Keep the existing S76 assertions **unedited**.
    - Also assert that no file in `supabase/migrations/` grants relink_job membership to postgres or any role (a static scan).
