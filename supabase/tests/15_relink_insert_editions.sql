@@ -4,6 +4,9 @@ create extension if not exists pgtap with schema extensions;
 -- back by the final rollback, so it never reaches a real database. pgTAP's
 -- functions live in extensions.
 grant usage on schema extensions to relink_job;
+-- Test-only: the test DB user isn't a member of relink_job; this membership
+-- grant is rolled back by the final rollback.
+grant relink_job to current_user;
 select no_plan();
 
 insert into public.works (id, original_title) values
