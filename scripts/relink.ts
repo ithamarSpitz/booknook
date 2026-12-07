@@ -29,6 +29,7 @@ import {
 import { MATCHER_VERSION } from "../supabase/functions/_shared/match/version.ts";
 import type { EditionRow } from "../supabase/functions/_shared/types.ts";
 import {
+  bookDetails,
   fetchEditionDetails,
   searchBooks,
 } from "../supabase/functions/_shared/simania.ts";
@@ -483,6 +484,8 @@ async function defaultMatchDeps(
       searchBooks,
       nliOriginal,
       wikidataOriginal,
+      translatorOf: async (id) =>
+        String((await bookDetails(id))?.translator ?? "").trim() || null,
       pageOriginal: async (id) => {
         const answer = await session.page.provider(id);
         if (answer?.title) pageBridgedBooks.add(id);

@@ -619,6 +619,8 @@ export const runDefaults: RunDeps = {
     nliOriginal,
     wikidataOriginal,
     wikidataWork: findWikidataWork,
+    translatorOf: async (simaniaId) =>
+      String((await bookDetails(simaniaId))?.translator ?? "").trim() || null,
   },
   wrongLinkProviders: { bookDetails, nliOriginal },
   hebrewProviders: { bookDetails, nliOriginal, wikidataOriginal },
