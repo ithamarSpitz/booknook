@@ -12,6 +12,8 @@ import {
 export interface MeasureProviders {
   /** Third bridge: the original title shown on the Simania book page. */
   pageOriginal?: (simaniaId: number) => Promise<{ title: string } | null>;
+  /** Trimmed translator from the Simania book details, or null when absent. */
+  translatorOf?: (simaniaId: number) => Promise<string | null>;
   hebrewAuthor?: (englishName: string) => Promise<string | null>;
   /** All Hebrew names of an English author; takes precedence over `hebrewAuthor`. */
   hebrewNames?: (englishName: string) => Promise<string[]>;
@@ -62,6 +64,16 @@ export interface WorkDecision {
 }
 
 const HEBREW = /[\u0590-\u05ff]/;
+// A set or collection is often a translation without translator metadata.
+const SET_OR_VOLUME_MARKERS = [
+  "מארז",
+  "כרכים",
+  "כרך",
+  "טרילוגיה",
+  "סדרה",
+  "קובץ",
+  "אוסף",
+] as const;
 
 function simaniaId(book: SimaniaBook): number | null {
   const value = Number(book.id ?? book.bookId);
@@ -197,7 +209,20 @@ export async function decideMissedTranslation(
           };
         }
       }
-      if (!nli?.title && !wikidata?.title && !page) unbridged = true;
+      if (!nli?.title && !wikidata?.title && !page) {
+        let excluded = false;
+        if (
+          providers.translatorOf &&
+          !SET_OR_VOLUME_MARKERS.some((marker) => title.includes(marker))
+        ) {
+          try {
+            excluded = !(await providers.translatorOf(bookId))?.trim();
+          } catch {
+            // Missing translator evidence is inconclusive when details fail.
+          }
+        }
+        if (!excluded) unbridged = true;
+      }
     }
     const evidence: EvidenceClass = truncated
       ? "catalog_truncated"

@@ -470,6 +470,10 @@ export async function matchWork(deps: MatchWorkDeps): Promise<MatchResult> {
         pageOriginal: deps.measure.pageOriginal
           ? (id) => capture("simania", () => deps.measure.pageOriginal!(id))
           : undefined,
+        // Details failures are inconclusive evidence, not matcher failures.
+        translatorOf: deps.measure.translatorOf
+          ? (id) => deps.measure.translatorOf!(id)
+          : undefined,
         nliAuthor: deps.measure.nliAuthor
           ? (name) => capture("nli", () => deps.measure.nliAuthor!(name))
           : undefined,
