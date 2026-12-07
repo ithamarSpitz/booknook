@@ -35,51 +35,50 @@ select throws_ok($$delete from public.link_changes$$,
 
 set local role relink_job;
 
-select results_eq(
-  $$with changed as (
-      update public.editions
-         set work_id = '41000000-0000-0000-0000-000000000002',
-             resolve_status = 'unlinked',
-             resolved_at = now()
-       where simania_id = 0
-       returning 1
-    ) select count(*)::bigint from changed$$,
-  $$values (1::bigint)$$,
-  'the relink role updates exactly one edition');
+with changed as (
+  update public.editions
+     set work_id = '41000000-0000-0000-0000-000000000002',
+         resolve_status = 'unlinked',
+         resolved_at = now()
+   where simania_id = 0
+   returning 1
+)
+select is(count(*), 1::bigint,
+  'the relink role updates exactly one edition') from changed;
 select is((select work_id from public.editions where simania_id = 0),
   '41000000-0000-0000-0000-000000000002'::uuid,
   'the relink role stores the new work id');
 select throws_ok($$update public.editions set title = 'Forbidden' where simania_id = 0$$,
   '42501', null, 'the relink role cannot update edition titles');
 
-select is((
-  with added as (
-    insert into public.link_changes (
-      simania_id, work_id_before, work_id_after, status_before, status_after,
-      action, rule, route, evidence, matcher_version, run_id
-    ) values (
-      0, '41000000-0000-0000-0000-000000000001',
-      '41000000-0000-0000-0000-000000000002', 'pending', 'unlinked',
-      'unlink', 'synthetic_rule', 'synthetic_route', '{}', 2, 'live-test'
-    ) returning 1
-  ) select count(*) from added
-), 1::bigint, 'the relink role appends exactly one link change');
+with added as (
+  insert into public.link_changes (
+    simania_id, work_id_before, work_id_after, status_before, status_after,
+    action, rule, route, evidence, matcher_version, run_id
+  ) values (
+    0, '41000000-0000-0000-0000-000000000001',
+    '41000000-0000-0000-0000-000000000002', 'pending', 'unlinked',
+    'unlink', 'synthetic_rule', 'synthetic_route', '{}', 2, 'live-test'
+  ) returning 1
+)
+select is(count(*), 1::bigint,
+  'the relink role appends exactly one link change') from added;
 
-select is((
-  with added as (
-    insert into public.work_match_state (work_id, matcher_version, matched_at)
-    values ('41000000-0000-0000-0000-000000000002', 2, now())
-    returning 1
-  ) select count(*) from added
-), 1::bigint, 'the relink role inserts exactly one matcher state');
-select is((
-  with changed as (
-    update public.work_match_state
-       set matcher_version = 3, matched_at = now()
-     where work_id = '41000000-0000-0000-0000-000000000002'
-     returning 1
-  ) select count(*) from changed
-), 1::bigint, 'the relink role updates exactly one matcher state');
+with added as (
+  insert into public.work_match_state (work_id, matcher_version, matched_at)
+  values ('41000000-0000-0000-0000-000000000002', 2, now())
+  returning 1
+)
+select is(count(*), 1::bigint,
+  'the relink role inserts exactly one matcher state') from added;
+with changed as (
+  update public.work_match_state
+     set matcher_version = 3, matched_at = now()
+   where work_id = '41000000-0000-0000-0000-000000000002'
+   returning 1
+)
+select is(count(*), 1::bigint,
+  'the relink role updates exactly one matcher state') from changed;
 
 select throws_ok($$select * from public.shelf_books$$,
   '42501', null, 'the relink role cannot read shelf books');
