@@ -2249,3 +2249,10 @@ sprints:
         file: tasks/sprint-85-hebrew-original-evidence/01-hebrew-original-evidence.md
         stage: 1
         depends_on: []
+  S86-nli-zero-no-author-books:
+    name: S-B — NLI-zero fallback for no_author_books → no_hebrew_editions (English + every Hebrew name)
+    tasks:
+      S86-T1:
+        file: tasks/sprint-86-nli-zero-no-author-books/01-nli-zero-no-author-books.md
+        stage: 1
+        depends_on: []
