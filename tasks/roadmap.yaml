@@ -2270,3 +2270,10 @@ sprints:
         file: tasks/sprint-88-relink-wikidata-throttle/01-relink-wikidata-throttle.md
         stage: 1
         depends_on: []
+  S89-relink-wikidata-body-retry:
+    name: Dry relink retries Wikidata api.php maxlag/ratelimited error bodies (capped 600 s, 5 retries); other codes fail closed
+    tasks:
+      S89-T1:
+        file: tasks/sprint-89-relink-wikidata-body-retry/01-relink-wikidata-body-retry.md
+        stage: 1
+        depends_on: []
