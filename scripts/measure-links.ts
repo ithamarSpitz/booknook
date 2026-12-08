@@ -60,6 +60,7 @@ export {
 } from "./lib/page-provider.ts";
 import { titleVerdict } from "./lib/title-rules.ts";
 import { fetchNliAuthor } from "./lib/nli-names.ts";
+import { nliHebrewRecordCount } from "../supabase/functions/_shared/match/nli-names.ts";
 import {
   decideMissedTranslation,
   type EvidenceClass,
@@ -591,6 +592,8 @@ export interface RunDeps {
   nliAuthor?: (
     englishName: string,
   ) => Promise<{ records: number; names: string[] }>;
+  /** Raw NLI Hebrew-name record count (CLI only); main adds a per-run memo. */
+  nliHebrewRecords?: (name: string) => Promise<number>;
   resolveCacheDir: (
     args: string[],
     env: { get(name: string): string | undefined },
@@ -879,6 +882,17 @@ export async function main(
     };
     if (deps.nliAuthor && !measureProviders.nliAuthor) {
       measureProviders.nliAuthor = createNliAuthorMemo(deps.nliAuthor);
+    }
+    if (deps.nliHebrewRecords && !measureProviders.nliHebrewRecords) {
+      const memo = new Map<string, Promise<number>>();
+      measureProviders.nliHebrewRecords = (name) => {
+        const found = memo.get(name);
+        if (found) return found;
+        const pending = deps.nliHebrewRecords!(name);
+        memo.set(name, pending);
+        pending.catch(() => memo.delete(name));
+        return pending;
+      };
     }
     const rawPage = deps.pageOriginal;
     const pageCached = deps.pageCached ??
@@ -1188,6 +1202,7 @@ export function cliOverrides(): Partial<RunDeps> {
     resolveCacheDir: resolveCliCacheDir,
     pageOriginal: fetchPageOriginal,
     nliAuthor: (name) => fetchNliAuthor(name),
+    nliHebrewRecords: (name) => nliHebrewRecordCount(name),
   };
 }
 

@@ -19,6 +19,14 @@ export function nliAuthorQuery(englishName: string): string {
   return clean ? `alma.creator all "${clean}" AND alma.language==heb` : "";
 }
 
+function nliHebrewNameQuery(name: string): string {
+  const clean = String(name ?? "")
+    .replace(/["\\]/g, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+  return clean ? `alma.creator all "${clean}" AND alma.language==heb` : "";
+}
+
 function decodeXml(value: string): string {
   return value.replace(
     /&(?:#(x[0-9a-f]+|\d+)|amp|lt|gt|quot|apos);/gi,
@@ -298,4 +306,31 @@ export async function fetchNliAuthor(
     records: parsed.records,
     names: deriveNliNames(englishName, parsed),
   };
+}
+
+/** Count Hebrew-language NLI records for one resolved Hebrew author name. */
+export async function nliHebrewRecordCount(name: string): Promise<number> {
+  const query = nliHebrewNameQuery(name);
+  if (!query) return 0;
+  const params = new URLSearchParams({
+    version: "1.2",
+    operation: "searchRetrieve",
+    query,
+    maximumRecords: "50",
+    recordSchema: "marcxml",
+  });
+  const url = `${NLI_SRU}?${params}`;
+  const response = await fetchRetry(
+    url,
+    {
+      method: "GET",
+      headers: { Accept: "application/xml,text/xml" },
+    },
+    18000,
+  );
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new ProviderError(`${new URL(url).host} returned ${response.status}`);
+  }
+  return parseNliAuthorRecords(await response.text()).records;
 }
