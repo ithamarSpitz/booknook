@@ -2263,3 +2263,10 @@ sprints:
         file: tasks/sprint-87-nli-zero-stripped-initials/01-nli-zero-stripped-initials.md
         stage: 1
         depends_on: []
+  S88-relink-wikidata-throttle:
+    name: Relink uses the host throttle; dry mode honours Retry-After up to 600 s (queue timeout 15 min)
+    tasks:
+      S88-T1:
+        file: tasks/sprint-88-relink-wikidata-throttle/01-relink-wikidata-throttle.md
+        stage: 1
+        depends_on: []
