@@ -66,6 +66,11 @@ import {
   UNLINK_RULES,
 } from "./lib/relink-plan.ts";
 import { classifyUrl } from "./lib/provider-stats.ts";
+import {
+  type HostLimitedFetchOptions,
+  RETRY_WAIT_CALLBACK,
+  throttledWikimediaFetch,
+} from "./lib/provider-throttle.ts";
 
 const USAGE =
   "Usage: relink:run [--mode dry|live] [--out <dir>] [--dry-artifact <path>] [--min-hardcover <n>] [--page-cap <n>] [--limit <n>] [--incremental|--no-incremental]";
@@ -131,6 +136,17 @@ export interface RelinkOptions {
   pageCap: number | null;
   limit: number | null;
   incremental: boolean;
+}
+
+const DRY_WIKIMEDIA_THROTTLE_OPTIONS: HostLimitedFetchOptions = {
+  maxRetryAfterS: 600,
+  queueTimeoutMs: 15 * 60 * 1000,
+};
+
+export function relinkWikimediaThrottleOptions(
+  mode: RelinkOptions["mode"],
+): HostLimitedFetchOptions | undefined {
+  return mode === "dry" ? { ...DRY_WIKIMEDIA_THROTTLE_OPTIONS } : undefined;
 }
 
 export interface Artifact {
@@ -565,6 +581,28 @@ export function wrapFetchForHardcoverBudget(
   }) as typeof fetch;
 }
 
+function logLongWikimediaWaits(
+  fetchImpl: typeof fetch,
+  error: (message: string) => void,
+): typeof fetch {
+  return ((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const initRecord = init as Record<string | symbol, unknown> | undefined;
+    const outerCallback = initRecord?.[RETRY_WAIT_CALLBACK] as
+      | ((seconds: number) => void)
+      | undefined;
+    const patchedInit = Object.assign({}, init, {
+      [RETRY_WAIT_CALLBACK]: (seconds: number) => {
+        outerCallback?.(seconds);
+        if (seconds > 60) {
+          error(JSON.stringify({ host: url.hostname, seconds }));
+        }
+      },
+    });
+    return fetchImpl(input, patchedInit);
+  }) as typeof fetch;
+}
+
 export function artifactFiles(
   result: RelinkPlanResult,
 ): { "plan.jsonl": string; "report.json": string; "skips.jsonl": string } {
@@ -792,6 +830,7 @@ export async function main(
   const providerSession = statsSession();
   const providerCacheDir = resolveCacheDir([], deps.env);
   const cacheStats = newStats();
+  const throttleOptions = relinkWikimediaThrottleOptions(options.mode);
   const budgetTracker = deps.hardcoverBudgetTracker ??
     (deps.hardcoverRemaining !== undefined
       ? createRelinkBudgetTracker(
@@ -800,7 +839,15 @@ export async function main(
       )
       : null);
   let wrappedFetch = providerSession.wrap(
-    originalFetch,
+    logLongWikimediaWaits(
+      throttledWikimediaFetch(
+        originalFetch,
+        deps.sleep,
+        Date.now,
+        throttleOptions,
+      ),
+      deps.error,
+    ),
     providerCacheDir
       ? (inner) =>
         cachedFetch(inner, { dir: providerCacheDir, stats: cacheStats })
