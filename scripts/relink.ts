@@ -49,6 +49,7 @@ import {
   PAGE_SPACING_MS,
 } from "./lib/page-provider.ts";
 import { fetchNliAuthor } from "./lib/nli-names.ts";
+import { nliHebrewRecordCount } from "../supabase/functions/_shared/match/nli-names.ts";
 import { statsSession } from "./lib/provider-stats.ts";
 import { cachedFetch, isCachedFresh, newStats } from "./lib/provider-cache.ts";
 import { cacheDir as resolveCacheDir, runsDir } from "./lib/run-dirs.ts";
@@ -365,6 +366,7 @@ function toEditionRow(raw: Record<string, unknown>): EditionRow {
 interface DefaultMatchSession {
   page: ReturnType<typeof createPageProvider>;
   nliAuthor: ReturnType<typeof createNliAuthorMemo>;
+  nliHebrewRecords: (name: string) => Promise<number>;
 }
 
 async function defaultMatchDeps(
@@ -492,6 +494,7 @@ async function defaultMatchDeps(
         return answer;
       },
       nliAuthor: session.nliAuthor,
+      nliHebrewRecords: session.nliHebrewRecords,
       siblingTitles: search.siblingTitles,
       hebrewNames: async (name) =>
         hebrewNames({ ...work, original_authors: [name] }),
@@ -829,6 +832,17 @@ export async function main(
         warn: deps.error,
       }),
       nliAuthor: createNliAuthorMemo(fetchNliAuthor),
+      nliHebrewRecords: (() => {
+        const memo = new Map<string, Promise<number>>();
+        return (name: string) => {
+          const found = memo.get(name);
+          if (found) return found;
+          const pending = nliHebrewRecordCount(name);
+          memo.set(name, pending);
+          pending.catch(() => memo.delete(name));
+          return pending;
+        };
+      })(),
     };
     const result = await buildRelinkPlan(works, {
       matcherVersion: MATCHER_VERSION,

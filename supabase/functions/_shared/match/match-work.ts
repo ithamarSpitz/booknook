@@ -477,6 +477,9 @@ export async function matchWork(deps: MatchWorkDeps): Promise<MatchResult> {
         nliAuthor: deps.measure.nliAuthor
           ? (name) => capture("nli", () => deps.measure.nliAuthor!(name))
           : undefined,
+        nliHebrewRecords: deps.measure.nliHebrewRecords
+          ? (name) => capture("nli", () => deps.measure.nliHebrewRecords!(name))
+          : undefined,
         siblingTitles: deps.measure.siblingTitles
           ? (...args) =>
             capture("db", () => deps.measure.siblingTitles!(...args))

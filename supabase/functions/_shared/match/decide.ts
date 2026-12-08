@@ -21,6 +21,8 @@ export interface MeasureProviders {
   nliAuthor?: (
     englishName: string,
   ) => Promise<{ records: number; names: string[] }>;
+  /** Hebrew-language NLI record count for one resolved Hebrew author name. */
+  nliHebrewRecords?: (name: string) => Promise<number>;
   searchBooks: (
     query: string,
     limit: number,
@@ -100,6 +102,11 @@ export async function decideMissedTranslation(
     if (!englishAuthor) {
       return { missed: false, failed: false, class: "no_english_author" };
     }
+    let nliAuthorLookup:
+      | Promise<{ records: number; names: string[] }>
+      | undefined;
+    const lookupNliAuthor = () =>
+      nliAuthorLookup ??= providers.nliAuthor!(englishAuthor);
     let names: string[];
     if (providers.hebrewNames) {
       names = await providers.hebrewNames(englishAuthor);
@@ -109,7 +116,7 @@ export async function decideMissedTranslation(
     } else names = [];
     let nliDerived = false;
     if (names.length === 0 && providers.nliAuthor) {
-      const nli = await providers.nliAuthor(englishAuthor);
+      const nli = await lookupNliAuthor();
       if (nli.names.length > 0) {
         names = nli.names;
         nliDerived = true;
@@ -224,13 +231,31 @@ export async function decideMissedTranslation(
         if (!excluded) unbridged = true;
       }
     }
-    const evidence: EvidenceClass = truncated
+    let evidence: EvidenceClass = truncated
       ? "catalog_truncated"
       : unbridged
       ? "unbridged_books"
       : listed === 0
       ? "no_author_books"
       : "catalog_checked";
+    if (
+      evidence === "no_author_books" && nameGuardOk(englishAuthor) &&
+      providers.nliAuthor && providers.nliHebrewRecords
+    ) {
+      try {
+        const nli = await lookupNliAuthor();
+        if (
+          nli.records === 0 &&
+          (await Promise.all(names.map(providers.nliHebrewRecords))).every(
+            (records) => records === 0,
+          )
+        ) {
+          evidence = "no_hebrew_editions";
+        }
+      } catch {
+        // This fallback is optional evidence; provider errors keep the old class.
+      }
+    }
     return { missed: false, failed: false, class: evidence };
   } catch (error) {
     if (
