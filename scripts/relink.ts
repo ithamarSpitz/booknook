@@ -603,6 +603,79 @@ function logLongWikimediaWaits(
   }) as typeof fetch;
 }
 
+const WIKIDATA_BODY_RETRY_CODES = new Set(["maxlag", "ratelimited"]);
+const WIKIDATA_BODY_MAX_RETRIES = 5;
+const WIKIDATA_BODY_DEFAULT_WAIT_S = 15;
+const WIKIDATA_BODY_MAX_WAIT_S = 600;
+
+function wikidataBodyWaitSeconds(
+  response: Response,
+  lag: unknown,
+  now: () => number,
+): number {
+  const retryAfter = response.headers.get("retry-after")?.trim();
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds > 0) return seconds;
+    const date = Date.parse(retryAfter);
+    if (Number.isFinite(date) && date > now()) {
+      return Math.ceil((date - now()) / 1000);
+    }
+  }
+  const lagSeconds = Number(lag);
+  return Number.isFinite(lagSeconds) && lagSeconds > 0
+    ? lagSeconds
+    : WIKIDATA_BODY_DEFAULT_WAIT_S;
+}
+
+export function relinkWikidataBodyRetry(
+  mode: RelinkOptions["mode"],
+  fetchImpl: typeof fetch,
+  sleep: (milliseconds: number) => Promise<void>,
+  now: () => number = Date.now,
+  error: (message: string) => void = console.error,
+): typeof fetch {
+  if (mode === "live") return fetchImpl;
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.hostname !== "www.wikidata.org" || url.pathname !== "/w/api.php") {
+      return fetchImpl(input, init);
+    }
+
+    for (let attempt = 0;; attempt++) {
+      const response = await fetchImpl(input, init);
+      if (response.status !== 200) return response;
+      let body: unknown;
+      try {
+        body = await response.clone().json();
+      } catch {
+        return response;
+      }
+      const wikidataError = body && typeof body === "object" &&
+          !Array.isArray(body)
+        ? (body as { error?: unknown }).error
+        : undefined;
+      const code = wikidataError && typeof wikidataError === "object" &&
+          !Array.isArray(wikidataError)
+        ? (wikidataError as { code?: unknown }).code
+        : undefined;
+      if (typeof code !== "string" || !WIKIDATA_BODY_RETRY_CODES.has(code)) {
+        return response;
+      }
+      if (attempt >= WIKIDATA_BODY_MAX_RETRIES) return response;
+
+      const lag = (wikidataError as { lag?: unknown }).lag;
+      const seconds = Math.min(
+        WIKIDATA_BODY_MAX_WAIT_S,
+        wikidataBodyWaitSeconds(response, lag, now),
+      );
+      error(JSON.stringify({ host: url.hostname, code, seconds }));
+      await response.body?.cancel();
+      await sleep(seconds * 1000);
+    }
+  }) as typeof fetch;
+}
+
 export function artifactFiles(
   result: RelinkPlanResult,
 ): { "plan.jsonl": string; "report.json": string; "skips.jsonl": string } {
@@ -839,13 +912,19 @@ export async function main(
       )
       : null);
   let wrappedFetch = providerSession.wrap(
-    logLongWikimediaWaits(
-      throttledWikimediaFetch(
-        originalFetch,
-        deps.sleep,
-        Date.now,
-        throttleOptions,
+    relinkWikidataBodyRetry(
+      options.mode,
+      logLongWikimediaWaits(
+        throttledWikimediaFetch(
+          originalFetch,
+          deps.sleep,
+          Date.now,
+          throttleOptions,
+        ),
+        deps.error,
       ),
+      deps.sleep,
+      Date.now,
       deps.error,
     ),
     providerCacheDir
