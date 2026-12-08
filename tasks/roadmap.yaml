@@ -2256,3 +2256,10 @@ sprints:
         file: tasks/sprint-86-nli-zero-no-author-books/01-nli-zero-no-author-books.md
         stage: 1
         depends_on: []
+  S87-nli-zero-stripped-initials:
+    name: NLI-zero fallback with initials stripped when nameGuardOk fails (no_hebrew_author → no_hebrew_editions)
+    tasks:
+      S87-T1:
+        file: tasks/sprint-87-nli-zero-stripped-initials/01-nli-zero-stripped-initials.md
+        stage: 1
+        depends_on: []
