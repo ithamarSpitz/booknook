@@ -21,9 +21,15 @@ function isHardcover(input: RequestInfo | URL): boolean {
 }
 
 export const QUEUE_WAIT_CALLBACK = Symbol.for("booknook.queue_wait_callback");
+export const RETRY_WAIT_CALLBACK = Symbol.for("booknook.retry_wait_callback");
 
 const MAX_RETRY_AFTER_S = 60;
 const QUEUE_TIMEOUT_MS = 5 * 60 * 1000;
+
+export interface HostLimitedFetchOptions {
+  maxRetryAfterS?: number;
+  queueTimeoutMs?: number;
+}
 
 /** Seconds to wait before retrying a 429; Infinity-like (> cap) means give up. */
 function retryAfterSeconds(response: Response): number {
@@ -73,7 +79,10 @@ export function hostLimitedFetch(
   groups: HostGroup[],
   sleep: Sleep = realSleep,
   now: Now = Date.now,
+  options: HostLimitedFetchOptions = {},
 ): typeof fetch {
+  const maxRetryAfterS = options.maxRetryAfterS ?? MAX_RETRY_AFTER_S;
+  const queueTimeoutMs = options.queueTimeoutMs ?? QUEUE_TIMEOUT_MS;
   const states = groups.map((group) => ({
     group,
     chain: Promise.resolve() as Promise<void>,
@@ -167,7 +176,12 @@ export function hostLimitedFetch(
           const response = await fetchImpl(input, callInit);
           if (response.status !== 429 || attempt >= maxRetries) return response;
           const seconds = retryAfterSeconds(response);
-          if (seconds > MAX_RETRY_AFTER_S) return response;
+          if (seconds > maxRetryAfterS) return response;
+          const onRetryWait =
+            (init as Record<string | symbol, unknown> | undefined)?.[
+              RETRY_WAIT_CALLBACK
+            ] as ((seconds: number) => void) | undefined;
+          if (onRetryWait) onRetryWait(seconds);
           await response.body?.cancel();
           await sleep(seconds * 1000);
         } finally {
@@ -185,7 +199,7 @@ export function hostLimitedFetch(
       const timer = setTimeout(() => {
         reject(new Error("host queue timeout"));
         release();
-      }, QUEUE_TIMEOUT_MS);
+      }, queueTimeoutMs);
       prev.then(() => {
         clearTimeout(timer);
         resolve();
@@ -215,12 +229,14 @@ export function throttledWikimediaFetch(
   fetchImpl: typeof fetch,
   sleep: Sleep = realSleep,
   now: Now = Date.now,
+  options: HostLimitedFetchOptions = {},
 ): typeof fetch {
   return hostLimitedFetch(
     fetchImpl,
     [HOST_GROUPS.wdqs, HOST_GROUPS.wikimedia],
     sleep,
     now,
+    options,
   );
 }
 
