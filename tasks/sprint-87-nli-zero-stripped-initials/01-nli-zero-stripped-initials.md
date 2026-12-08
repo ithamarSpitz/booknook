@@ -10,6 +10,7 @@ allowed_paths:
   - supabase/functions/_shared/match/decide.ts
   - supabase/functions/_shared/match/nli-names.ts
   - tests/functions/decide-nli-stripped-initials.test.ts
+  - tests/functions/measure-nli-names.test.ts
   - docs/contract.md
 context:
   - contract
@@ -111,3 +112,20 @@ In the measure / evidence section: the stripped-initials NLI-zero fallback, its 
    - measure: strict in-use expected about 7.21% → 6.82% (−2 works), strict all about −46 works;
    - full dry relink: 0 plan rows.
 4. **Extra provider calls:** at most 1 memoised NLI query per guard-failing author in the no-name branch (about 51 authors all-works, 3 in-use).
+
+# Amendment 1 (2026-12-08, operator decision after a STOP-and-report)
+
+Attempts 4–6 correctly stopped. `tests/functions/measure-nli-names.test.ts` "only a guarded empty-record NLI answer is no_hebrew_editions" uses a fake `nliAuthor` that returns `records: 0` for **every** name. So the guard-failing names "Z. Velmor" and "Zarina Velmor Jr." now strip to a 0 → `no_hebrew_editions`, but the test expects `no_hebrew_author`.
+
+Operator decision, quoted: "the old test pins pre-S87 behaviour, which S87 deliberately and validly supersedes (0/74). Its intent stays: a guard-failing name with a plain zero alone is NOT enough. … In that one test only, make the guarded-fail fake name-dependent: `records: 0` for the full English name, `records: 1` for the stripped name. Keep the same expected `no_hebrew_author` and the same description, and leave every other assertion untouched."
+
+**Exact edit, and the only edit allowed in `measure-nli-names.test.ts`:**
+- In that one test, the two guarded-fail assertions (authors "Z. Velmor" and "Zarina Velmor Jr.") each get their own provider set.
+- Its `nliAuthor` returns `records: 0` when called with **that assertion's full English author name**, and `records: 1` for any other name (i.e. the stripped name), with `names: []`.
+- Build the fake per assertion, keyed on its own full name. Don't use one shared name list: the stripped form of "Zarina Velmor Jr." equals the default WORK author, which must still get 0 in the first assertion.
+- Expected classes stay `no_hebrew_author`; the description is unchanged.
+- The first assertion (WORK → `no_hebrew_editions`) and the `records: 3` assertion stay byte-for-byte unchanged, as does every other test in the file.
+
+**In the new test file:** keep the case "stripped query also 0 → `no_hebrew_editions`" (test 2).
+
+The code change itself is unchanged; the review found it fine.
