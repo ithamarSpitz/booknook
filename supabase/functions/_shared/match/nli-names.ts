@@ -252,6 +252,17 @@ export function deriveNliNames(
   return spellingVariants(heading);
 }
 
+/** Broaden an author query by removing initials and suffix tokens. */
+export function stripNameInitials(englishName: string): string {
+  return englishName.split(/\s+/u)
+    .map((token) => token.replace(/^[,;]+|[,;]+$/g, ""))
+    .filter((token) =>
+      token !== "" && !/^(?:\p{L}\.)+$/u.test(token) &&
+      !/^\p{L}$/u.test(token) && !/^(?:jr|sr|ii|iii)\.?$/i.test(token)
+    )
+    .join(" ");
+}
+
 export function nameGuardOk(englishName: string): boolean {
   const tokens = String(englishName ?? "").split(/[\s-]+/u).filter(Boolean);
   return tokens.every((raw) => {
