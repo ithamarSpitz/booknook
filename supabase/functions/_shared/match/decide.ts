@@ -1,7 +1,12 @@
 import type { SimaniaBook } from "../simania.ts";
 import { similarity } from "../utils.ts";
 import { titleMatches } from "./titles.ts";
-import { nameGuardOk, sameAuthorSkeleton } from "./nli-names.ts";
+import {
+  nameGuardOk,
+  nliAuthorQuery,
+  sameAuthorSkeleton,
+  stripNameInitials,
+} from "./nli-names.ts";
 import { type TitleContext } from "./title-rules.ts";
 import {
   PageBlockedError,
@@ -122,6 +127,24 @@ export async function decideMissedTranslation(
         nliDerived = true;
       } else if (nli.records === 0 && nameGuardOk(englishAuthor)) {
         return { missed: false, failed: false, class: "no_hebrew_editions" };
+      } else if (nli.records === 0 && !nameGuardOk(englishAuthor)) {
+        const stripped = stripNameInitials(englishAuthor);
+        if (
+          stripped &&
+          nliAuthorQuery(stripped) !== nliAuthorQuery(englishAuthor)
+        ) {
+          try {
+            if ((await providers.nliAuthor(stripped)).records === 0) {
+              return {
+                missed: false,
+                failed: false,
+                class: "no_hebrew_editions",
+              };
+            }
+          } catch {
+            // Optional evidence: a failed broader query keeps no_hebrew_author.
+          }
+        }
       }
     }
     if (names.length === 0) {

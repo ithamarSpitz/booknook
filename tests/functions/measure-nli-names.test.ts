@@ -85,7 +85,14 @@ Deno.test("only a guarded empty-record NLI answer is no_hebrew_editions", async 
     (await decideMissedTranslation(
       { ...WORK, original_authors: ["Z. Velmor"] },
       new Set(),
-      emptyAnswer,
+      providers({
+        hebrewNames: () => Promise.resolve([]),
+        nliAuthor: (name) =>
+          Promise.resolve({
+            records: name === "Z. Velmor" ? 0 : 1,
+            names: [],
+          }),
+      }),
     )).class,
     "no_hebrew_author",
   );
@@ -93,7 +100,14 @@ Deno.test("only a guarded empty-record NLI answer is no_hebrew_editions", async 
     (await decideMissedTranslation(
       { ...WORK, original_authors: ["Zarina Velmor Jr."] },
       new Set(),
-      emptyAnswer,
+      providers({
+        hebrewNames: () => Promise.resolve([]),
+        nliAuthor: (name) =>
+          Promise.resolve({
+            records: name === "Zarina Velmor Jr." ? 0 : 1,
+            names: [],
+          }),
+      }),
     )).class,
     "no_hebrew_author",
   );
