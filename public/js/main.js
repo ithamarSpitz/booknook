@@ -11,6 +11,7 @@ import * as removed from "./removed.js";
 import * as genreSettings from "./genre-settings.js";
 import * as addBook from "./add-book.js";
 import * as invite from "./invite.js";
+import * as fix from "./fix.js";
 import { createRecsRefresher } from "./recs-refresh.js";
 import { createOpenRefresh } from "./app-open-refresh.js";
 import { RECS_INPUTS_CHANGED, SHELVES_CHANGED } from "./events.js";
@@ -44,6 +45,7 @@ const screens = {
   [ROUTES.SEARCH]: document.getElementById("screen-search"),
   [ROUTES.SETTINGS]: document.getElementById("screen-settings"),
   [ROUTES.INVITE]: document.getElementById("screen-invite"),
+  [ROUTES.FIX]: document.getElementById("screen-fix"),
   [ROUTES.LOGIN]: document.getElementById("screen-login"),
 };
 
@@ -55,6 +57,7 @@ const mounts = {
   [ROUTES.SEARCH]: addBook,
   [ROUTES.SETTINGS]: settings,
   [ROUTES.INVITE]: invite,
+  [ROUTES.FIX]: fix,
   [ROUTES.LOGIN]: auth,
 };
 
@@ -154,6 +157,7 @@ async function onRoute(route) {
   if (!session) return;
 
   openRefresh.signedIn();
+  void fix.refreshBadge(ctx);
 
   showScreen(route);
   updateMenuTitle();
