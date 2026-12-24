@@ -7,6 +7,14 @@ export type ShelfKind = "reading" | "read" | "want" | "stopped" | "custom";
 
 export type DismissKind = "hide" | "not_my_type";
 
+export type FixStatus =
+  | "new"
+  | "explained"
+  | "proposed"
+  | "approved"
+  | "in_progress"
+  | "done";
+
 export type ResolveStatus =
   | "pending"
   | "wikidata"
@@ -36,6 +44,28 @@ export interface ProfileRow {
   locale: string;
   created_at: string;
   genre_shelf_count: number;
+}
+
+export interface FixReportRow {
+  id: string;
+  user_id: string;
+  kind: "bug" | "suggestion";
+  title: string;
+  status: FixStatus;
+  created_at: string;
+  updated_at: string;
+  last_operator_at: string | null;
+  user_seen_at: string | null;
+}
+
+export interface FixMessageRow {
+  id: string;
+  report_id: string;
+  author: "user" | "operator";
+  kind: "message" | "proposal" | "approval" | "status";
+  body: string;
+  image_path: string | null;
+  created_at: string;
 }
 
 /** Validated provider cache entries; tag names are preserved verbatim. */
