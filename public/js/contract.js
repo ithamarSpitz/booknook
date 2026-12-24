@@ -26,6 +26,7 @@ export const ROUTES = Object.freeze({
   SEARCH: "#search",
   SETTINGS: "#settings",
   INVITE: "#invite",
+  FIX: "#fix",
   LOGIN: "#login",
 });
 
@@ -66,7 +67,21 @@ export const RPCS = Object.freeze({
     name: "set_genre_shelf_count",
     params: Object.freeze(["p_count"]),
   }),
+  CREATE_FIX_REPORT: Object.freeze({
+    name: "create_fix_report",
+    params: Object.freeze(["p_kind", "p_title", "p_body", "p_image_path"]),
+  }),
+  APPROVE_FIX_PROPOSAL: Object.freeze({
+    name: "approve_fix_proposal",
+    params: Object.freeze(["p_report_id"]),
+  }),
+  MARK_FIX_REPORT_SEEN: Object.freeze({
+    name: "mark_fix_report_seen",
+    params: Object.freeze(["p_report_id"]),
+  }),
 });
+
+export const FIX_BUCKET = "fix-images";
 
 /**
  * @typedef {Object} AddBookConflict

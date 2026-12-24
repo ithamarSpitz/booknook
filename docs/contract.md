@@ -218,6 +218,52 @@ RLS: a user may only `SELECT` own rows; clients get no write grants. Writes go o
 
 RLS has no client policies; service role only. Entries are fresh for 24 hours.
 
+## Fix reports
+
+`fix_status` / `FixStatus` has the exact values `new`, `explained`, `proposed`, `approved`, `in_progress`, and `done`.
+
+### `fix_reports`
+
+| Column | SQL type | Null? | Default / constraint |
+|---|---|---:|---|
+| `id` | `uuid` | no | PK; `gen_random_uuid()` |
+| `user_id` | `uuid` | no | `auth.uid()`; references `auth.users(id)` on delete cascade |
+| `kind` | `text` | no | `bug` or `suggestion` |
+| `title` | `text` | no | trimmed length 1 through 120 |
+| `status` | `fix_status` | no | `new` |
+| `created_at` | `timestamptz` | no | `now()` |
+| `updated_at` | `timestamptz` | no | `now()`; refreshed by every message |
+| `last_operator_at` | `timestamptz` | yes | refreshed by every operator message |
+| `user_seen_at` | `timestamptz` | yes | set through `mark_fix_report_seen` |
+
+The index is `(user_id, updated_at desc)`. Authenticated readers may select their own reports and insert only their own initial `new` report with both operator/seen timestamps null. They cannot update or delete reports directly. The service role is the operator.
+
+### `fix_messages`
+
+| Column | SQL type | Null? | Default / constraint |
+|---|---|---:|---|
+| `id` | `uuid` | no | PK; `gen_random_uuid()` |
+| `report_id` | `uuid` | no | references `fix_reports(id)` on delete cascade |
+| `author` | `text` | no | `user` or `operator` |
+| `kind` | `text` | no | `message`, `proposal`, `approval`, or `status`; default `message` |
+| `body` | `text` | no | `''`; at most 4000 characters |
+| `image_path` | `text` | yes | path inside the `fix-images` bucket |
+| `created_at` | `timestamptz` | no | `now()` |
+
+Every message has a non-empty body or an image. The index is `(report_id, created_at)`. Authenticated readers may select messages belonging to their own reports and directly insert only `author = user`, `kind = message`; an image path must begin with their user ID and `/`. They cannot update or delete messages. Operator messages use the service role.
+
+### Fix report RPCs, storage, and route
+
+| RPC | Typed arguments | Behavior |
+|---|---|---|
+| `create_fix_report` | `p_kind text`, `p_title text`, `p_body text`, `p_image_path text = null` | Atomically creates the caller's report and first user message, returning the report UUID. The image path must be null or start with the caller's user ID and `/`. |
+| `approve_fix_proposal` | `p_report_id uuid` | Owner-only and valid only at `proposed`; changes status to `approved` and appends an approval message whose body is exactly `אישרתי את ההצעה`. |
+| `mark_fix_report_seen` | `p_report_id uuid` | Owner-only; sets `user_seen_at` to now. |
+
+All three RPCs are security-definer with an empty search path, atomic, and executable only by `authenticated`. The private Storage bucket is `fix-images`, limited to PNG, JPEG, and WebP files up to 5 MiB. Object paths are `<user_id>/<report_id>/<uuid>.<ext>`; authenticated readers may insert and select only objects whose first folder is their own user ID. The service role may upload operator images into that same folder.
+
+The status flow is `new` → `explained` or `proposed` → `approved` → `in_progress` → `done`. An explained report may also continue through a later proposal. Status belongs to the report chat, not an individual message. The web route is `#fix` (`ROUTES.FIX`), and `FIX_BUCKET` is `fix-images`.
+
 ## Trigger
 
 `handle_new_user() returns trigger` runs after insert on `auth.users`. It creates a profile, taking a non-empty `raw_user_meta_data->>'display_name'` or else the email local part, with locale `he`. It creates exactly these zero-based shelves:
@@ -1034,7 +1080,7 @@ No external-site URL is included.
 
 Each native screen module exports `mount(root, ctx)`, with an `HTMLElement` root and `{ api, data, router, card }`. It renders inside root, installs only its listeners, and may return cleanup; the router calls cleanup before another route. Pure ordering/mapping/debounce helpers are named exports with no DOM access at import.
 
-Routes are exactly `#library`, `#recs`, `#search`, `#settings`, `#login`. Empty/unknown authenticated routes redirect to library; unauthenticated routes redirect to login. `public/js/contract.js` owns `SHELF_KINDS`, function names, routes, and RPC names/parameter names.
+Routes are exactly `#library`, `#recs`, `#removed`, `#genres`, `#search`, `#settings`, `#invite`, `#fix`, `#login`. Empty/unknown authenticated routes redirect to library; unauthenticated routes redirect to login. `public/js/contract.js` owns `SHELF_KINDS`, function names, routes, and RPC names/parameter names.
 
 | Lane | Exclusive files after shell creation |
 |---|---|
