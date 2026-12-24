@@ -2277,3 +2277,18 @@ sprints:
         file: tasks/sprint-89-relink-wikidata-body-retry/01-relink-wikidata-body-retry.md
         stage: 1
         depends_on: []
+  S90-fix-page:
+    name: Fix page - reader bug/suggestion chats with status, images (private bucket, RLS), badge; operator CLI
+    tasks:
+      S90-T1:
+        file: tasks/sprint-90-fix-page/01-fix-schema.md
+        stage: 1
+        depends_on: []
+      S90-T2:
+        file: tasks/sprint-90-fix-page/02-fix-page.md
+        stage: 2
+        depends_on: [S90-T1]
+      S90-T3:
+        file: tasks/sprint-90-fix-page/03-fix-cli.md
+        stage: 2
+        depends_on: [S90-T1]
