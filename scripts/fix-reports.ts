@@ -1,10 +1,13 @@
 /**
  * Operator CLI for the fix page. Reads SUPABASE_URL and
- * SUPABASE_SERVICE_ROLE_KEY from env (or from the file named by
- * BOOKNOOK_ENV_FILE). The key is never printed.
+ * SUPABASE_SERVICE_ROLE_KEY from env, or from the file named by
+ * BOOKNOOK_ENV_FILE, or (when neither has them) from the Supabase CLI login.
+ * The key is never printed.
  *
  * Usage:
- *   deno run --allow-net --allow-env --allow-read --allow-write scripts/fix-reports.ts <command> …
+ *   deno run --allow-net --allow-env --allow-read --allow-write --allow-run=npx scripts/fix-reports.ts <command> …
+ *   (--allow-run is only needed for the Supabase CLI login path; on Windows
+ *   use --allow-run=cmd instead.)
  *
  *   list [--status new]
  *   show <id> [--download <dir>]
@@ -21,13 +24,13 @@ import {
   type FetchFn,
   type FileIo,
   listReports,
-  loadConfig,
   makeClient,
   postMessage,
   postProposal,
   postReply,
   readChat,
   redact,
+  resolveConfig,
   setStatus,
 } from "./lib/fix-reports.ts";
 
@@ -37,6 +40,7 @@ export interface CliIo {
   fetch?: FetchFn;
   fs?: FileIo;
   env?: EnvSource;
+  projectKeys?: () => Promise<{ url: string; serviceKey: string }>;
 }
 
 class UsageError extends Error {}
@@ -89,7 +93,11 @@ export async function main(args: string[], io: CliIo): Promise<number> {
     if (command === "propose") need(str("image"), "propose needs --image");
     if (command === "status") need(third, "status needs <id> <status>");
 
-    const client = makeClient(loadConfig(io.env), io.fetch, io.fs);
+    const client = makeClient(
+      await resolveConfig(io.env, { projectKeys: io.projectKeys }),
+      io.fetch,
+      io.fs,
+    );
     secret = client.key;
     const json = flags.json === true;
     const print = (value: unknown, text: string) =>
