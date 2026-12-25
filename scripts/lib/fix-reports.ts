@@ -42,6 +42,8 @@ const IMAGE_TYPES: Record<string, string> = {
   webp: "image/webp",
 };
 
+import { projectKeys as defaultProjectKeys } from "./operator-session.ts";
+
 export type FetchFn = typeof fetch;
 
 export interface FileIo {
@@ -151,6 +153,50 @@ export function loadConfig(
   if (!url) throw new Error("SUPABASE_URL is missing");
   if (!key) throw new Error("SUPABASE_SERVICE_ROLE_KEY is missing");
   return { url: url.replace(/\/+$/, ""), key };
+}
+
+/**
+ * Like loadConfig, but when neither value is in env or the env file, fall back
+ * to the Supabase CLI login (projectKeys). Errors never contain a key.
+ */
+export async function resolveConfig(
+  env: EnvSource = Deno.env,
+  deps: {
+    readFile?: (path: string) => Record<string, string>;
+    projectKeys?: () => Promise<{ url: string; serviceKey: string }>;
+  } = {},
+): Promise<{ url: string; key: string }> {
+  const readFile = deps.readFile ?? readEnvFile;
+  let url = env.get("SUPABASE_URL")?.trim() ?? "";
+  let key = env.get("SUPABASE_SERVICE_ROLE_KEY")?.trim() ?? "";
+  if (!url || !key) {
+    const file = env.get("BOOKNOOK_ENV_FILE")?.trim();
+    if (file) {
+      let values: Record<string, string> = {};
+      try {
+        values = readFile(file);
+      } catch {
+        throw new Error("BOOKNOOK_ENV_FILE could not be read");
+      }
+      url = url || (values.SUPABASE_URL ?? "").trim();
+      key = key || (values.SUPABASE_SERVICE_ROLE_KEY ?? "").trim();
+    }
+  }
+  if (url || key) return loadConfig(env, readFile);
+  const fetchKeys = deps.projectKeys ?? defaultProjectKeys;
+  let keys: { url: string; serviceKey: string };
+  try {
+    keys = await fetchKeys();
+  } catch (error) {
+    throw new Error(
+      redact((error as Error)?.message ?? String(error), undefined),
+    );
+  }
+  const serviceKey = (keys.serviceKey ?? "").trim();
+  const base = (keys.url ?? "").trim();
+  if (!base) throw new Error("SUPABASE_URL is missing");
+  if (!serviceKey) throw new Error("SUPABASE_SERVICE_ROLE_KEY is missing");
+  return { url: base.replace(/\/+$/, ""), key: serviceKey };
 }
 
 export function makeClient(
