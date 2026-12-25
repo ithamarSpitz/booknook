@@ -2306,3 +2306,10 @@ sprints:
         file: tasks/sprint-92-fix-page-nits/01-fix-page-nits.md
         stage: 1
         depends_on: []
+  S93-drawer-fit:
+    name: Side menu (door drawer) fits small phones - all items visible or scrollable inside the frame
+    tasks:
+      S93-T1:
+        file: tasks/sprint-93-drawer-fit/01-drawer-fit.md
+        stage: 1
+        depends_on: []
