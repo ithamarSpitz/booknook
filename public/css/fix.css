@@ -1,8 +1,26 @@
 /* Fix page: reports list, chat and menu badge */
 
+/* The page burger (fixed, top/right 14px, ~48px) must never cover chat content:
+   the header row is sticky and opaque, clears the burger, and sits below it in z-order. */
 #screen-fix .screen-inner {
-  padding-top: 70px;
+  padding-top: 0;
 }
+#screen-fix .fix-head {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  box-sizing: border-box;
+  min-height: 72px;
+  margin: 0 -16px 8px;
+  padding: 14px 76px 8px 16px;
+  background: var(--wall, #fff);
+  text-align: start;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+#screen-fix .fix-head .fix-title { margin-bottom: 0; }
+#screen-fix .fix-head .fix-link { align-self: flex-start; }
 
 .fix-badge {
   display: inline-block;
@@ -56,6 +74,16 @@
 .fix-field input[type="text"], .fix-field textarea, .fix-composer textarea {
   width: 100%; font: inherit; padding: 10px 12px; border: 1.5px solid #d9c9ad; border-radius: 8px; background: #fff;
 }
+.fix-file { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-weight: 400; }
+.fix-file input[type="file"] {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+}
+.fix-file-btn { display: inline-block; }
+.fix-file:hover .fix-file-btn { background: #e6d8bd; }
+.fix-file input[type="file"]:focus-visible ~ .fix-file-btn { outline: 3px solid var(--accent, #b3541e); outline-offset: 2px; }
+.fix-file-name { color: var(--muted, #6b5a48); font-size: 14px; overflow-wrap: anywhere; }
+.fix-file-clear[hidden] { display: none; }
 .fix-error { margin: 0; color: #a3260f; font-weight: 700; }
 
 .fix-thread { display: flex; flex-direction: column; gap: 10px; margin: 8px 0 14px; }
