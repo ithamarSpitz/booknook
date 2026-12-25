@@ -2299,3 +2299,10 @@ sprints:
         file: tasks/sprint-91-fix-cli-keys/01-fix-cli-keys.md
         stage: 1
         depends_on: []
+  S92-fix-page-nits:
+    name: Fix page nits - Hebrew styled file picker with file name; floating menu button no longer covers chat
+    tasks:
+      S92-T1:
+        file: tasks/sprint-92-fix-page-nits/01-fix-page-nits.md
+        stage: 1
+        depends_on: []
