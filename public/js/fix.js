@@ -85,7 +85,27 @@ const fmtDate = (iso) => {
     : d.toLocaleString("he-IL", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 };
 
-const IMAGE_INPUT = `<input type="file" name="file" accept="image/png,image/jpeg,image/webp">`;
+const NO_FILE_TEXT = "לא נבחרה תמונה";
+const MAX_LABEL = 32;
+
+/** Display text for the picked image: its name (middle-truncated to 32 chars) or the default. */
+export function fileLabel(file) {
+  const name = file && typeof file.name === "string" ? file.name : "";
+  if (!name) return NO_FILE_TEXT;
+  const chars = [...name];
+  if (chars.length <= MAX_LABEL) return name;
+  const keep = MAX_LABEL - 1;
+  const tail = Math.ceil(keep / 2);
+  const head = keep - tail;
+  return `${chars.slice(0, head).join("")}…${chars.slice(chars.length - tail).join("")}`;
+}
+
+const IMAGE_INPUT = `<label class="fix-file">
+  <input type="file" name="file" accept="image/png,image/jpeg,image/webp">
+  <span class="fix-file-btn fix-secondary">בחירת תמונה</span>
+  <span class="fix-file-name">${NO_FILE_TEXT}</span>
+  <button type="button" class="fix-file-clear fix-link" data-act="clear-file" hidden>הסרה</button>
+</label>`;
 
 /**
  * @param {HTMLElement} root
@@ -143,7 +163,7 @@ export async function mount(root, ctx) {
       </button></li>`).join("");
     inner.innerHTML = `
       <div class="fix-wrap">
-        <h1 class="fix-title">תיקונים ושיפורים</h1>
+        <div class="fix-head"><h1 class="fix-title">תיקונים ושיפורים</h1></div>
         <p class="fix-lead">מצאתם תקלה או יש לכם רעיון? כתבו לנו, ונשיב כאן.</p>
         <button type="button" class="fix-primary" data-act="new">דיווח חדש</button>
         ${rows ? `<ul class="fix-list">${rows}</ul>` : `<p class="fix-empty">עוד לא שלחתם דיווחים.</p>`}
@@ -153,8 +173,10 @@ export async function mount(root, ctx) {
   function renderForm() {
     inner.innerHTML = `
       <div class="fix-wrap">
-        <button type="button" class="fix-link" data-act="back">‹ חזרה</button>
-        <h1 class="fix-title">דיווח חדש</h1>
+        <div class="fix-head">
+          <button type="button" class="fix-link" data-act="back">‹ חזרה</button>
+          <h1 class="fix-title">דיווח חדש</h1>
+        </div>
         <div class="fix-form">
           <div class="fix-kinds" role="radiogroup">
             <label><input type="radio" name="kind" value="bug" checked> תקלה</label>
@@ -162,7 +184,7 @@ export async function mount(root, ctx) {
           </div>
           <label class="fix-field"><span>כותרת</span><input type="text" name="title" maxlength="120"></label>
           <label class="fix-field"><span>פירוט</span><textarea name="body" rows="5" maxlength="4000"></textarea></label>
-          <label class="fix-field"><span>תמונה (לא חובה)</span>${IMAGE_INPUT}</label>
+          <div class="fix-field"><span>תמונה (לא חובה)</span>${IMAGE_INPUT}</div>
           <p class="fix-error" role="alert" hidden></p>
           <button type="button" class="fix-primary" data-act="submit">שליחה</button>
         </div>
@@ -189,8 +211,10 @@ export async function mount(root, ctx) {
     }).join("");
     inner.innerHTML = `
       <div class="fix-wrap">
-        <button type="button" class="fix-link" data-act="back">‹ חזרה</button>
-        <h1 class="fix-title">${escapeHtml(r.title)}</h1>
+        <div class="fix-head">
+          <button type="button" class="fix-link" data-act="back">‹ חזרה</button>
+          <h1 class="fix-title">${escapeHtml(r.title)}</h1>
+        </div>
         <p class="fix-meta">
           <span class="fix-chip fix-chip-${escapeHtml(r.kind)}">${KIND_LABELS[r.kind] ?? ""}</span>
           <span class="fix-status fix-status-${escapeHtml(r.status)}">${statusLabel(r.status)}</span>
@@ -315,12 +339,33 @@ export async function mount(root, ctx) {
     send: sendMessage,
     approve,
     comment: async () => field("message")?.focus?.(),
+    "clear-file": async (el) => {
+      const box = el.closest?.(".fix-file");
+      const input = box?.querySelector?.('input[type="file"]');
+      if (input) input.value = "";
+      syncFileLabel(box, null);
+    },
   };
+
+  function syncFileLabel(box, file) {
+    const name = box?.querySelector?.(".fix-file-name");
+    if (name) name.textContent = fileLabel(file);
+    const clear = box?.querySelector?.(".fix-file-clear");
+    if (clear) clear.hidden = !file;
+  }
+
+  function onChange(ev) {
+    const input = ev.target;
+    if (input?.name !== "file") return;
+    syncFileLabel(input.closest?.(".fix-file"), input.files?.[0] ?? null);
+  }
 
   async function onClick(ev) {
     const el = ev.target?.closest?.("[data-act]");
     const run = el && actions[el.dataset.act];
-    if (!run || busy) return;
+    if (!run) return;
+    if (el.dataset.act === "clear-file") ev.preventDefault?.();
+    if (busy) return;
     busy = true;
     if ("disabled" in el) el.disabled = true;
     try {
@@ -334,6 +379,7 @@ export async function mount(root, ctx) {
   }
 
   inner.addEventListener("click", onClick);
+  inner.addEventListener("change", onChange);
   inner.innerHTML = `<p class="fix-empty" role="status">טוען…</p>`;
   await loadReports();
   if (alive) renderList();
@@ -341,6 +387,7 @@ export async function mount(root, ctx) {
   return () => {
     alive = false;
     inner.removeEventListener?.("click", onClick);
+    inner.removeEventListener?.("change", onChange);
     inner.innerHTML = "";
   };
 }
