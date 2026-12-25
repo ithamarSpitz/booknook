@@ -2292,3 +2292,10 @@ sprints:
         file: tasks/sprint-90-fix-page/03-fix-cli.md
         stage: 2
         depends_on: [S90-T1]
+  S91-fix-cli-keys:
+    name: Fix CLI falls back to the Supabase CLI login key (operator-session projectKeys) when env/file lack Supabase vars
+    tasks:
+      S91-T1:
+        file: tasks/sprint-91-fix-cli-keys/01-fix-cli-keys.md
+        stage: 1
+        depends_on: []
