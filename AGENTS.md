@@ -52,3 +52,9 @@ When an implementation attempt ends, report:
 - `CHANGED_FILES`
 - `TEST_RESULTS`
 - `OPEN_ISSUES`
+
+## Fix reports (user rules, 2026-12-25 to 2026-12-27)
+- Order for every report or reporter comment: (1) answer with a mockup as soon as possible (a quick check that takes minutes is fine; probes and backend planning are not), showing uncertain parts with a fallback; (2) only after the reporter reacts, run feasibility checks and plan the backend; (3) build only after the reporter approves. The user, 2026-12-27: "You should answer with the mockup before start checking and planing especially backend". The user then said "Make it a rule".
+- Mockups go only to clear, doable requests. Otherwise, explain why and what we can do instead.
+- Replies stay strictly about that report. No internal work, no other reports, no signature.
+- Every release is proven end to end first (local stack, real services, real accounts, phone width and standalone), with screenshots and timings.
