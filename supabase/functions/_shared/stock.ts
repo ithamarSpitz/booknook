@@ -10,9 +10,11 @@ type PrimoDoc = {
 
 type Book = { title: string; author: string | null };
 
+const NIQQUD = /[\u0591-\u05bd\u05bf-\u05c2\u05c4\u05c5\u05c7]/g;
+
 export function normTitle(value: unknown): string {
   return String(value ?? "")
-    .replace(/[\u0591-\u05bd\u05bf-\u05c2\u05c4\u05c5\u05c7]/g, "")
+    .replace(NIQQUD, "")
     .split(/ \/ | : | ; /, 1)[0]
     .replace(/["'״׳\-–—.,:;!?()\[\]]/g, " ")
     .replace(/\s+/g, " ")
@@ -26,13 +28,34 @@ function strings(value: unknown): string[] {
     : [];
 }
 
+function hasTwoLetters(word: string): boolean {
+  return (word.match(/\p{L}/gu) ?? []).length >= 2;
+}
+
+/** The author's last normalized word, used to check a document's credits. */
+export function authorKey(author: string | null): string {
+  const lastWord = normTitle(author).split(" ").filter(Boolean).at(-1) ?? "";
+  return hasTwoLetters(lastWord) ? lastWord : "";
+}
+
+/** The author's last word as sent to Primo: an inner geresh is part of the token. */
+export function authorSearchWord(author: string | null): string {
+  const lastWord = String(author ?? "")
+    .replace(NIQQUD, "")
+    .trim()
+    .split(/\s+/)
+    .at(-1)!
+    .replace(/^["'׳״]+|["'׳״]+$/g, "")
+    .toLowerCase();
+  return hasTwoLetters(lastWord) ? lastWord : "";
+}
+
 export function matchesBook(doc: PrimoDoc, book: Book): boolean {
   const title = strings(doc?.pnx?.display?.title)[0];
   if (!title || normTitle(title) !== normTitle(book.title)) return false;
   if (!book.author?.trim()) return true;
-  const authorWords = normTitle(book.author).split(" ").filter(Boolean);
-  const lastWord = authorWords.at(-1) ?? "";
-  if ((lastWord.match(/\p{L}/gu) ?? []).length < 2) return false;
+  const lastWord = authorKey(book.author);
+  if (!lastWord) return false;
   const credits = [
     ...strings(doc?.pnx?.display?.creator),
     ...strings(doc?.pnx?.display?.contributor),
