@@ -2334,3 +2334,10 @@ sprints:
         file: tasks/sprint-96-fix-multi-images/01-fix-multi-images.md
         stage: 1
         depends_on: []
+  S97-fix-viewer-rtl:
+    name: Fix page image viewer - RTL counter order and distinct prev/next arrows
+    tasks:
+      S97-T1:
+        file: tasks/sprint-97-fix-viewer-rtl/01-viewer-rtl.md
+        stage: 1
+        depends_on: []
