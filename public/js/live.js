@@ -11,6 +11,8 @@ export function tablesToScopes(tables) {
   };
 }
 
+const WATCHED = ["shelves", "shelf_books", "recommendations", "profiles", "fix_reports", "fix_messages"];
+
 export function createLive({
   client,
   getUserId,
@@ -26,6 +28,8 @@ export function createLive({
   let debounceTimer = null;
   let retryTimer = null;
   let backoff = 1000;
+  let everSubscribed = false;
+  let needCatchup = false;
 
   function flush() {
     debounceTimer = null;
@@ -38,6 +42,11 @@ export function createLive({
     if (payload?.table) pending.add(payload.table);
     if (debounceTimer !== null) clearTimer(debounceTimer);
     debounceTimer = setTimer(flush, debounceMs);
+  }
+
+  function catchUp() {
+    for (const t of WATCHED) pending.add(t);
+    onEvent(null);
   }
 
   function scheduleRetry() {
@@ -61,6 +70,7 @@ export function createLive({
 
   function resubscribe() {
     if (stopped) return;
+    if (everSubscribed) needCatchup = true;
     drop();
     subscribe();
   }
@@ -79,8 +89,17 @@ export function createLive({
     channel = ch;
     ch.subscribe((status) => {
       if (channel !== ch) return;
-      if (status === "SUBSCRIBED") backoff = 1000;
-      else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") scheduleRetry();
+      if (status === "SUBSCRIBED") {
+        backoff = 1000;
+        everSubscribed = true;
+        if (needCatchup) {
+          needCatchup = false;
+          catchUp();
+        }
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+        if (everSubscribed) needCatchup = true;
+        scheduleRetry();
+      }
     });
   }
 
@@ -102,6 +121,7 @@ export function createLive({
     stop() {
       stopped = true;
       uid = null;
+      everSubscribed = needCatchup = false;
       if (debounceTimer !== null) clearTimer(debounceTimer);
       if (retryTimer !== null) clearTimer(retryTimer);
       debounceTimer = retryTimer = null;
