@@ -2397,3 +2397,10 @@ sprints:
         file: tasks/sprint-103-where-icons/01-svg-icons.md
         stage: 1
         depends_on: []
+  S104-stock-query:
+    name: where-to-get - stable title+creator field query instead of free-text rank
+    tasks:
+      S104-T1:
+        file: tasks/sprint-104-stock-query/01-field-query.md
+        stage: 1
+        depends_on: []
