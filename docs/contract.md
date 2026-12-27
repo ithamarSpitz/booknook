@@ -218,6 +218,12 @@ RLS: a user may only `SELECT` own rows; clients get no write grants. Writes go o
 
 RLS has no client policies; service role only. Entries are fresh for 24 hours.
 
+### `stock_cache` and `stock_lookups`
+
+`stock_cache` stores the server-only result of an availability lookup: `key` (text primary key), `status` (`ok` or `unknown`), `places` (JSON array), and `fetched_at`. An `ok` result is fresh for 6 hours and an `unknown` result for 10 minutes.
+
+`stock_lookups` is the server-only rate-limit log: identity `id`, required `user_id`, and `at` (default `now()`). `(user_id, at)` is indexed. Both tables have RLS enabled with no client policies or client privileges; only the service role has access.
+
 ## Fix reports
 
 `fix_status` / `FixStatus` has the exact values `new`, `explained`, `proposed`, `commented`, `approved`, `in_progress`, and `done`. `commented` means the reporter wrote after the latest proposal; the report is back with the team.
@@ -410,6 +416,18 @@ An accepted Wikidata or NLI bridge stores that respective lowercase status; the 
 Before insert, return `409` if the exact edition is already shelved, or if another shelved edition has the same non-null `work_id`. Its body carries `error: "Book is already on a shelf."` and `existing: { simania_id, shelf_id }`; `existing` is the user's exact stored edition and shelf, including a different edition of the same work, or `null` if that user-scoped lookup fails. The authoritative duplicate check and append execute together in a `shelf_books` `BEFORE INSERT` trigger whose function is `SECURITY DEFINER` with a fixed safe `search_path`; execution is available only through the trigger, not granted as a client-callable function. First lock the user's `profiles` row with `SELECT ... FOR UPDATE`, using the same lock as the library RPCs and recommendation replacement. Then validate the owned target shelf against `auth.uid()`, lock the referenced `editions` row while reading its `work_id`, and check for the same edition or another edition of that non-null work on any of this user's shelves. Raise `23505` with constraint diagnostic `shelf_books_pkey` for the same edition, or `shelf_books_user_work_key` for the same work. Under the per-user lock, compute `max(position)+1` in the target shelf (0 if empty) and assign it to `NEW.position`, overriding any caller-supplied position. Thus two different books added concurrently both succeed in successive positions; two editions of one work serialize and one conflicts. On every insert, overwrite `added_at` with now, overwrite `finished_at` with now when the target shelf is `read` and with null otherwise, and overwrite `rating` with null; no supplied value survives. After validation, delete the caller's non-dismissed recommendation whose `work_id` equals the inserted edition's non-null `work_id`; this occurs in the same transaction and after the profile lock, so rollback restores the recommendation if insertion fails. Never delete dismissed rows. The trigger runs only on insertion; duplicates caused by later edition resolution remain tolerated. Map only those two named duplicate violations (or the equivalent precheck) to `409`; other `23505` errors are unexpected `500`, not duplicate-book conflicts. Unknown Simania ID or missing/non-owned shelf is `404`; required Simania detail failure is `502`.
 
 The browser never renders that `409` as an error toast. When `existing` identifies another shelf it opens a dialog with exactly two actions: reveal that copy on its shelf (navigate, scroll it into view and briefly highlight it), or move that exact copy to the attempted shelf with optimistic rollback. If it already identifies the attempted shelf, the browser quietly reveals it without opening the dialog. When `existing` is `null`, the browser reloads once and attempts a local edition/work lookup; if it still cannot locate the copy it shows only the quiet duplicate line.
+
+### `where-to-get`
+
+Request `WhereToGetRequest`: `{"simania_id":1234}`. The server reads the edition title and author; free-text search input is never accepted. Response `WhereToGetResponse`:
+
+```json
+{"source":"tlv-libraries","status":"ok","places":[{"id":"tlv-ZZ","code":"ZZ","name":"ספרייה לדוגמה","type":"library","address":"רחוב לדוגמה 1, תל אביב","phone":null,"website":"https://example.test/library","lat":32.1,"lng":34.8}]}
+```
+
+The function checks the Tel Aviv–Yafo municipal library catalog on demand. A confirmed response, including an empty `places` array, is `ok`; every timeout, non-2xx response, malformed response, or other upstream error is `unknown` with no places, never a 5xx. The guest token is reused in module memory for 30 minutes. Token and search requests share one 3-second budget and send the documented BookNook user agent.
+
+Results are cached by edition: `ok` for 6 hours and `unknown` for 10 minutes. Fresh cache hits do not consume rate limit. Before an upstream lookup, a user may have at most 20 lookup rows in 10 minutes and the service at most 30 in one minute; a rejected lookup returns `unknown`, makes no upstream request, and is not cached.
 
 ### `book-details`
 
