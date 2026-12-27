@@ -2341,3 +2341,15 @@ sprints:
         file: tasks/sprint-97-fix-viewer-rtl/01-viewer-rtl.md
         stage: 1
         depends_on: []
+  S98-live-updates:
+    name: Live updates without reload - realtime library/recs/fix, refetch on resume, pull-to-refresh, new-version banner
+    tasks:
+      S98-T1:
+        file: tasks/sprint-98-live-updates/01-live-publication.md
+        stage: 1
+        depends_on: []
+      S98-T2:
+        file: tasks/sprint-98-live-updates/02-live-client.md
+        stage: 2
+        depends_on:
+          - S98-T1
