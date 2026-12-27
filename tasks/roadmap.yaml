@@ -2358,3 +2358,10 @@ sprints:
         stage: 3
         depends_on:
           - S98-T2
+  S99-live-catchup:
+    name: Live updates - refetch what was missed when the realtime channel rejoins after a drop
+    tasks:
+      S99-T1:
+        file: tasks/sprint-99-live-catchup/01-live-catchup.md
+        stage: 1
+        depends_on: []
