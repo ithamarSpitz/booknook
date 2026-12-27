@@ -152,6 +152,7 @@ export async function mount(root, ctx) {
   const field = (name) => inner.querySelector(`[name="${name}"]`);
   const pickedFiles = () => Array.from(field("file")?.files ?? []);
 
+  /** @type {(() => Promise<void>) | null} */ let refreshHook = null;
   /** @type {any[]} */ let reports = [];
   /** @type {any | null} */ let current = null;
   /** @type {any[]} */ let messages = [];
@@ -414,6 +415,69 @@ export async function mount(root, ctx) {
     if (alive) renderChat();
   }
 
+  /** Reload whatever view is showing without disturbing a form or composer. */
+  async function refresh() {
+    if (!alive || busy) return;
+    if (current) {
+      const id = current.id;
+      const lastOp = (list) => list.filter((m) => m.author === "operator").length;
+      const opBefore = lastOp(messages);
+      await loadReports();
+      const fresh = reports.find((r) => r.id === id);
+      if (!fresh || !alive || !current || current.id !== id) return;
+      current = fresh;
+      try {
+        await loadMessages();
+      } catch {
+        return;
+      }
+      if (!alive || !current || current.id !== id) return;
+      const ta = field("message");
+      const fileEl = field("file");
+      const draft = {
+        value: ta?.value ?? "",
+        files: Array.from(fileEl?.files ?? []),
+        focus: typeof document !== "undefined" && !!ta && document.activeElement === ta,
+        start: ta?.selectionStart,
+        end: ta?.selectionEnd,
+      };
+      const win = typeof window !== "undefined" && typeof document !== "undefined" && document.documentElement ? window : null;
+      const atBottom = !win || win.innerHeight + win.scrollY >= document.documentElement.scrollHeight - 40;
+      renderChat();
+      const ta2 = field("message");
+      if (ta2) {
+        ta2.value = draft.value;
+        if (draft.focus) {
+          ta2.focus?.();
+          try { ta2.setSelectionRange?.(draft.start, draft.end); } catch { /* ignore */ }
+        }
+      }
+      const fileEl2 = field("file");
+      if (fileEl2 && draft.files.length && typeof DataTransfer !== "undefined") {
+        try {
+          const dt = new DataTransfer();
+          for (const f of draft.files) dt.items.add(f);
+          fileEl2.files = dt.files;
+          syncFileLabel(inner, draft.files);
+        } catch { /* ignore */ }
+      }
+      if (win && atBottom) win.scrollTo(0, document.documentElement.scrollHeight);
+      if (lastOp(messages) > opBefore) {
+        try {
+          const { error } = await client().rpc(RPCS.MARK_FIX_REPORT_SEEN.name, { p_report_id: id });
+          if (error) throw error;
+          fresh.user_seen_at = new Date().toISOString();
+          await refreshBadge(ctx);
+        } catch { /* best effort */ }
+      }
+      return;
+    }
+    if (field("title") || field("kind")) return; // new-report form
+    await loadReports();
+    if (alive && !current && !field("title")) renderList();
+  }
+  refreshHook = refresh;
+
   async function approve() {
     if (!canApprove(current)) return;
     const { error } = await client().rpc(RPCS.APPROVE_FIX_PROPOSAL.name, { p_report_id: current.id });
@@ -494,11 +558,13 @@ export async function mount(root, ctx) {
   await loadReports();
   if (alive) renderList();
 
-  return () => {
+  const cleanup = () => {
     alive = false;
     inner.removeEventListener?.("click", onClick);
     inner.removeEventListener?.("change", onChange);
     keyTarget?.removeEventListener("keydown", onKey);
     inner.innerHTML = "";
   };
+  cleanup.refresh = () => refreshHook?.();
+  return cleanup;
 }

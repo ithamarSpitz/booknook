@@ -14,6 +14,9 @@ import * as invite from "./invite.js";
 import * as fix from "./fix.js";
 import { createRecsRefresher } from "./recs-refresh.js";
 import { createOpenRefresh } from "./app-open-refresh.js";
+import { createLive, tablesToScopes } from "./live.js";
+import { attachPullRefresh } from "./pull-refresh.js";
+import { createUpdateCheck, fetchVersionJson } from "./update-check.js";
 import { RECS_INPUTS_CHANGED, SHELVES_CHANGED } from "./events.js";
 
 /** @type {import('./data.js').LibraryState | null} */
@@ -86,6 +89,150 @@ document.addEventListener("visibilitychange", () => {
   openRefresh.visibility(document.visibilityState === "visible");
 });
 
+let currentRoute = null;
+let currentUid = null;
+let fixCleanup = null;
+const ALL_SCOPES = { library: true, recs: true, fix: true };
+
+const live = createLive({
+  client: {
+    channel: (...a) => api.getClient().channel(...a),
+    removeChannel: (ch) => api.getClient().removeChannel(ch),
+  },
+  getUserId: () => currentUid,
+  onChange: (tables) => void softRefresh(tablesToScopes(tables)),
+});
+
+function hasDirtyInput(root) {
+  if (!root) return false;
+  const active = document.activeElement;
+  if (active && root.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return true;
+  for (const el of root.querySelectorAll("input, textarea, select")) {
+    if (el.type === "checkbox" || el.type === "radio") {
+      if (el.checked !== el.defaultChecked) return true;
+    } else if (el.type === "file") {
+      if (el.files?.length) return true;
+    } else if (el.value !== el.defaultValue && el.tagName !== "SELECT") return true;
+  }
+  return false;
+}
+
+let softBusy = false;
+let softPending = null;
+let softRetryTimer = null;
+
+function libraryBusy() {
+  if (document.body.classList.contains("dragging")) return true;
+  const root = screens[ROUTES.LIBRARY];
+  if (!root) return false;
+  if (root.querySelector('[contenteditable="true"]')) return true;
+  const active = document.activeElement;
+  return !!(active && root.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName));
+}
+
+/**
+ * Bring visible screens up to date. Live events pass only the scopes that changed;
+ * resume and pull-to-refresh pass full: true so the other screens are remounted too
+ * (unless they hold typed input). A request that arrives while another refresh is
+ * running is merged and re-run once the busy one finishes.
+ */
+async function softRefresh(scopes, { full = false } = {}) {
+  if (!currentUid || !currentRoute) return;
+  if (softBusy) {
+    softPending = {
+      scopes: {
+        library: !!(softPending?.scopes.library || scopes.library),
+        recs: !!(softPending?.scopes.recs || scopes.recs),
+        fix: !!(softPending?.scopes.fix || scopes.fix),
+      },
+      full: !!(softPending?.full || full),
+    };
+    return;
+  }
+  softBusy = true;
+  try {
+    const route = currentRoute;
+    const root = screens[route];
+    const same = () => currentRoute === route;
+    if (scopes.library) {
+      let fresh = null;
+      try {
+        fresh = await data.loadLibrary(api.getClient());
+      } catch {
+        fresh = null;
+      }
+      if (fresh && same()) {
+        const changed = JSON.stringify(fresh) !== JSON.stringify(libraryState);
+        if (route === ROUTES.LIBRARY) {
+          if (changed) {
+            if (libraryBusy()) {
+              // Mid-drag or mid-rename: keep the old state so the next refresh sees the diff.
+              clearTimeout(softRetryTimer);
+              softRetryTimer = setTimeout(() => void softRefresh({ library: true }), 3000);
+            } else {
+              libraryState = fresh;
+              await redrawLibrary();
+            }
+          }
+        } else {
+          libraryState = fresh;
+        }
+        updateMenuTitle();
+      }
+    }
+    if (!same()) return;
+    if (scopes.fix) {
+      void fix.refreshBadge(ctx);
+      if (route === ROUTES.FIX) await fixCleanup?.refresh?.();
+    }
+    if (!same()) return;
+    if (route === ROUTES.RECOMMENDATIONS && scopes.recs && root && !hasDirtyInput(root)) {
+      await remountCurrent(route);
+    } else if (
+      full && root && route !== ROUTES.LIBRARY && route !== ROUTES.FIX &&
+      route !== ROUTES.RECOMMENDATIONS && route !== ROUTES.LOGIN && !hasDirtyInput(root)
+    ) {
+      await remountCurrent(route);
+    }
+  } finally {
+    softBusy = false;
+    const next = softPending;
+    softPending = null;
+    if (next) void softRefresh(next.scopes, { full: next.full });
+  }
+}
+
+async function remountCurrent(route) {
+  if (currentRoute !== route) return;
+  await routerCtl?.runCleanup();
+  if (currentRoute !== route) return;
+  const cleanup = await mounts[route]?.mount(screens[route], ctx);
+  if (typeof cleanup === "function") routerCtl?.setCleanup(cleanup);
+}
+
+let lastResume = 0;
+function resume() {
+  if (!currentUid) return;
+  const t = Date.now();
+  if (t - lastResume < 2000) return;
+  lastResume = t;
+  live.ensure();
+  void softRefresh(ALL_SCOPES, { full: true });
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") resume();
+});
+window.addEventListener("focus", resume);
+window.addEventListener("online", resume);
+
+attachPullRefresh(window, {
+  onRefresh: async () => {
+    lastResume = Date.now();
+    live.ensure();
+    await softRefresh(ALL_SCOPES, { full: true });
+  },
+});
+
 async function redrawLibrary() {
   const libRoot = screens[ROUTES.LIBRARY];
   if (libRoot) await library.mount(libRoot, ctx);
@@ -146,6 +293,10 @@ async function onRoute(route) {
       routerCtl?.go(ROUTES.LIBRARY);
       return;
     }
+    currentRoute = route;
+    currentUid = null;
+    live.stop();
+    clearTimeout(softRetryTimer);
     showScreen(route);
     const cleanup = await mounts[route].mount(screens[route], ctx);
     if (typeof cleanup === "function") routerCtl?.setCleanup(cleanup);
@@ -156,6 +307,9 @@ async function onRoute(route) {
   const session = await auth.requireSession(api);
   if (!session) return;
 
+  currentUid = session.user?.id ?? currentUid;
+  currentRoute = route;
+  live.start();
   openRefresh.signedIn();
   void fix.refreshBadge(ctx);
 
@@ -179,6 +333,7 @@ async function onRoute(route) {
   const root = screens[route];
   if (mod && root) {
     const cleanup = await mod.mount(root, ctx);
+    fixCleanup = route === ROUTES.FIX && typeof cleanup === "function" ? cleanup : null;
     if (typeof cleanup === "function") routerCtl?.setCleanup(cleanup);
   }
   updateMenuTitle();
@@ -212,3 +367,28 @@ void start();
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js").catch(() => {});
 }
+
+// New deploys: compare version.json with the version this module was loaded at.
+const currentVersion = new URL(import.meta.url).searchParams.get("v");
+const banner = document.getElementById("update-banner");
+const updateCheck = createUpdateCheck({
+  currentVersion,
+  fetchVersion: fetchVersionJson,
+  onNewVersion: () => {
+    if (banner) banner.hidden = false;
+  },
+});
+banner?.querySelector(".update-reload")?.addEventListener("click", () => location.reload());
+banner?.querySelector(".update-dismiss")?.addEventListener("click", () => {
+  banner.hidden = true;
+});
+function checkForUpdate() {
+  if (!currentVersion) return;
+  void updateCheck.check();
+  void navigator.serviceWorker?.getRegistration?.().then((r) => r?.update()).catch(() => {});
+}
+setTimeout(checkForUpdate, 5000);
+window.addEventListener("focus", checkForUpdate);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") checkForUpdate();
+});
