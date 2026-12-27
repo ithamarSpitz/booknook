@@ -65,12 +65,39 @@ function withTimeout(promise, timeoutMs) {
   });
 }
 
-function iconLink(label, href, text, external = false) {
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+const ICONS = {
+  call: [["path", { d: "M6.6 3.5h3l1.6 4.2-2 1.3a10.5 10.5 0 0 0 5.8 5.8l1.3-2 4.2 1.6v3a1.6 1.6 0 0 1-1.7 1.6A15.6 15.6 0 0 1 5 5.2a1.6 1.6 0 0 1 1.6-1.7z" }]],
+  website: [
+    ["circle", { cx: "12", cy: "12", r: "8.5" }],
+    ["path", { d: "M3.5 12h17M12 3.5c2.6 2.8 2.6 14.2 0 17M12 3.5c-2.6 2.8-2.6 14.2 0 17" }],
+  ],
+  navigate: [["path", { d: "M4 11.5 20 4l-7.5 16-1.8-6.7z" }]],
+};
+
+function svgElement(tag, attributes) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  return node;
+}
+
+function iconLink(label, href, icon, external = false) {
   const link = document.createElement("a");
   link.className = "where-icon";
   link.href = href;
   link.setAttribute("aria-label", label);
-  link.textContent = text;
+  const svg = svgElement("svg", {
+    viewBox: "0 0 24 24",
+    "aria-hidden": "true",
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": "2",
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+  });
+  svg.append(...ICONS[icon].map(([tag, attributes]) => svgElement(tag, attributes)));
+  link.append(svg);
   if (external) {
     link.target = "_blank";
     link.rel = "noopener";
@@ -128,6 +155,11 @@ export function createWhereToGet(sectionEl, {
       line.className = "where-sk-line";
       const icons = document.createElement("span");
       icons.className = "where-sk-icons";
+      for (let j = 0; j < 3; j += 1) {
+        const icon = document.createElement("span");
+        icon.className = "where-sk-icon";
+        icons.append(icon);
+      }
       item.append(name, line, icons);
       target.append(item);
     }
@@ -173,14 +205,14 @@ export function createWhereToGet(sectionEl, {
       icons.className = "where-icons";
       if (place.phone) {
         const digits = place.phone.replace(/\D/g, "");
-        if (digits) icons.append(iconLink("חיוג", `tel:${digits}`, "📞"));
+        if (digits) icons.append(iconLink("חיוג", `tel:${digits}`, "call"));
       }
-      if (place.website) icons.append(iconLink("אתר", place.website, "🌐", true));
+      if (place.website) icons.append(iconLink("אתר", place.website, "website", true));
       const destination = `${place.lat},${place.lng}`;
       icons.append(iconLink(
         "ניווט",
         `https://www.google.com/maps/dir/?api=1&destination=${destination}`,
-        "➤",
+        "navigate",
         true,
       ));
       second.append(detail, icons);

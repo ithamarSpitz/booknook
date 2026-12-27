@@ -90,6 +90,7 @@ function element(tag = "div", className = "") {
 function fixture() {
   const document = {
     createElement: (tag) => element(tag),
+    createElementNS: (_namespace, tag) => element(tag),
     createTextNode: (text) => textNode(text),
   };
   globalThis.document = document;
@@ -287,6 +288,31 @@ describe("where-to-get", () => {
       sortByDistance([place("רחוק", to), place("קרוב")], from).map((item) => item.name),
       ["קרוב", "רחוק"],
     );
+  });
+
+  it("draws each place card icon link as an svg without text", async () => {
+    const { section, list } = fixture();
+    controller(section, async () => ok([place("אייקון")])).show(book());
+    await delay();
+
+    const icons = list.querySelectorAll(".where-icon");
+    assert.deepEqual(icons.map((link) => link.attributes["aria-label"]), ["חיוג", "אתר", "ניווט"]);
+    for (const link of icons) {
+      assert.ok(link.querySelector("svg"));
+      assert.equal(link.textContent, "");
+    }
+  });
+
+  it("gives each skeleton card three round icon placeholders", async () => {
+    const { section, list } = fixture();
+    controller(section, async () => ok([])).show(book());
+
+    for (const card of list.querySelectorAll(".where-skeleton")) {
+      const { children } = card.querySelector(".where-sk-icons");
+      assert.equal(children.length, 3);
+      assert.ok(children.every((child) => child.className === "where-sk-icon"));
+    }
+    await delay();
   });
 
   it("keeps the section after the metadata in the shared card", () => {
