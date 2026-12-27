@@ -2365,3 +2365,10 @@ sprints:
         file: tasks/sprint-99-live-catchup/01-live-catchup.md
         stage: 1
         depends_on: []
+  S100-banner-one-line:
+    name: New-version banner text on one line at phone width
+    tasks:
+      S100-T1:
+        file: tasks/sprint-100-banner-one-line/01-banner-one-line.md
+        stage: 1
+        depends_on: []
