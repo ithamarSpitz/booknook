@@ -2390,3 +2390,10 @@ sprints:
         file: tasks/sprint-102-stock-null-holdings/01-null-holdings.md
         stage: 1
         depends_on: []
+  S103-where-icons:
+    name: where-to-get - SVG icons instead of emoji, 3-circle skeleton
+    tasks:
+      S103-T1:
+        file: tasks/sprint-103-where-icons/01-svg-icons.md
+        stage: 1
+        depends_on: []
