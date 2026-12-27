@@ -55,7 +55,7 @@ No specific book may appear in code, tests or config:
 
 1. `stock.test.ts`: `authorKey` returns the normalized last word, and `""` for a one-letter or empty author.
 2. `where-to-get.test.ts`: the search URL has `mode=advanced`, `limit=20`, and a `q` built as above (decode it and compare). A title containing `,` or `;` is sanitized. With no author, `q` has no creator clause. Still exactly 2 fetches on a cold token and 1 on a warm token.
-3. Existing tests pass unedited. If an existing test asserts the old `any,contains` query string, STOP and report.
+3. Planner decision (2026-12-28): `tests/functions/where-to-get.test.ts` currently asserts `calls[1].url.includes("q=any%2Ccontains%2C")` (around line 217). That assertion pins the free-text query this task replaces, which is the bug itself. Update **only that assertion** so it checks the new field query (`q` starting with `title,contains,` and `mode=advanced`). All other existing tests pass unedited. If any *other* test asserts the old query, STOP and report.
 
 # Acceptance criteria
 
