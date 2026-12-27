@@ -447,6 +447,55 @@ Deno.test("where-to-get accepts documents that omit creator, contributor or hold
   );
 });
 
+Deno.test("where-to-get treats null holdings, delivery and credits as absent", async () => {
+  currentTime = Date.parse("2026-12-27T10:00:00Z");
+  const value = state();
+  let calls = 0;
+  const fetcher = (async () => {
+    calls++;
+    if (calls === 1) return Response.json("synthetic-jwt");
+    return Response.json({
+      docs: [
+        {
+          pnx: { display: { title: ["ספר לדוגמה 101"], creator: ["בדויה, נועה"] } },
+          delivery: { holding: null },
+        },
+        {
+          pnx: { display: { title: ["ספר לדוגמה 101"], creator: null, contributor: null } },
+          delivery: null,
+        },
+        {
+          pnx: { display: { title: null, creator: ["בדויה, נועה"] } },
+          delivery: { holding: [] },
+        },
+        {
+          pnx: { display: { title: ["ספר לדוגמה 101"], creator: ["בדויה, נועה"] } },
+          delivery: {
+            holding: [{
+              libraryCode: "SZ",
+              mainLocation: "סניף",
+              subLocation: "השאלה",
+              availabilityStatus: "available",
+            }],
+          },
+        },
+      ],
+    });
+  }) as typeof fetch;
+  const response = await createHandler({
+    requireUser: async () => "user-one",
+    serviceClient: () => database(value) as never,
+    fetch: fetcher,
+    now: () => currentTime,
+  })(request());
+  const payload = await response.json();
+  assertEquals(payload.status, "ok");
+  assertEquals(
+    payload.places.map((place: { code: string }) => place.code),
+    ["SZ"],
+  );
+});
+
 Deno.test("where-to-get treats wrongly typed credits as unknown", async () => {
   currentTime = Date.parse("2026-12-27T10:00:00Z");
   const value = state();

@@ -196,9 +196,9 @@ function stringArray(value: unknown): value is string[] {
     value.every((item) => typeof item === "string");
 }
 
-/** Absent optional fields are fine (Primo omits empty display fields); only wrong types are malformed. */
+/** Absent or null optional fields are fine (Primo omits or nulls empty fields); only wrong types are malformed. */
 function optionalStrings(value: unknown): boolean {
-  return value === undefined || stringArray(value);
+  return value === undefined || value === null || stringArray(value);
 }
 
 function validDocs(value: unknown): value is Array<{
@@ -226,10 +226,10 @@ function validDocs(value: unknown): value is Array<{
       !optionalStrings(fields.title) || !optionalStrings(fields.creator) ||
       !optionalStrings(fields.contributor)
     ) return false;
-    if (doc.delivery === undefined) return true;
+    if (doc.delivery === undefined || doc.delivery === null) return true;
     if (!doc.delivery || typeof doc.delivery !== "object") return false;
     const holdings = (doc.delivery as Record<string, unknown>).holding;
-    if (holdings === undefined) return true;
+    if (holdings === undefined || holdings === null) return true;
     if (!Array.isArray(holdings)) return false;
     return holdings.every((holding) => {
       if (!holding || typeof holding !== "object") return false;
