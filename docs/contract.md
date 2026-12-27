@@ -252,6 +252,8 @@ The index is `(user_id, updated_at desc)`. Authenticated readers may select thei
 
 Every message has a non-empty body or an image. The index is `(report_id, created_at)`. Authenticated readers may select messages belonging to their own reports and directly insert only `author = user`, `kind = message`; an image path must begin with their user ID and `/`. They cannot update or delete messages. Operator messages use the service role.
 
+Both tables are published to `supabase_realtime` (migration `20261227000100`). RLS still applies to subscribers, so a reader receives only their own rows; the service role sees all.
+
 ### Fix report RPCs, storage, and route
 
 | RPC | Typed arguments | Behavior |
