@@ -1,0 +1,296 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { afterEach, describe, it } from "node:test";
+import {
+  createWhereToGet,
+  distanceKm,
+  formatDistance,
+  sortByDistance,
+} from "../../public/js/where-to-get.js";
+
+const EMPTY_TEXT = "לא נמצא במלאי בסביבתך. אפשר להשיג אותו דרך הכפתורים באינטרנט למעלה.";
+const savedDocument = globalThis.document;
+
+afterEach(() => {
+  if (savedDocument === undefined) delete globalThis.document;
+  else globalThis.document = savedDocument;
+});
+
+function matches(node, selector) {
+  if (node.nodeType !== 1) return false;
+  if (selector === "[data-online]") return Object.hasOwn(node.dataset, "online");
+  const attribute = selector.match(/^\[([^=]+)="([^"]+)"\]$/);
+  if (attribute) return node.attributes[attribute[1]] === attribute[2];
+  if (selector.startsWith(".")) {
+    return node.className.split(/\s+/).includes(selector.slice(1));
+  }
+  return node.tagName === selector.toUpperCase();
+}
+
+function descendants(node, selector) {
+  const found = [];
+  for (const child of node.childNodes) {
+    if (matches(child, selector)) found.push(child);
+    if (child.nodeType === 1) found.push(...descendants(child, selector));
+  }
+  return found;
+}
+
+function textNode(text) {
+  return {
+    nodeType: 3,
+    parentElement: null,
+    get textContent() { return text; },
+    set textContent(value) { text = String(value); },
+  };
+}
+
+function element(tag = "div", className = "") {
+  let ownText = "";
+  return {
+    nodeType: 1,
+    tagName: tag.toUpperCase(),
+    className,
+    hidden: false,
+    dataset: {},
+    attributes: {},
+    childNodes: [],
+    parentElement: null,
+    get children() { return this.childNodes.filter((child) => child.nodeType === 1); },
+    get textContent() {
+      return ownText + this.childNodes.map((child) => child.textContent).join("");
+    },
+    set textContent(value) {
+      ownText = String(value);
+      this.childNodes = [];
+    },
+    setAttribute(name, value) { this.attributes[name] = String(value); },
+    append(...nodes) {
+      for (const node of nodes) {
+        node.parentElement = this;
+        this.childNodes.push(node);
+      }
+    },
+    replaceChildren(...nodes) {
+      ownText = "";
+      this.childNodes = [];
+      this.append(...nodes);
+    },
+    after(node) {
+      const siblings = this.parentElement?.childNodes;
+      if (!siblings) return;
+      node.parentElement = this.parentElement;
+      siblings.splice(siblings.indexOf(this) + 1, 0, node);
+    },
+    querySelector(selector) { return descendants(this, selector)[0] ?? null; },
+    querySelectorAll(selector) { return descendants(this, selector); },
+  };
+}
+
+function fixture() {
+  const document = {
+    createElement: (tag) => element(tag),
+    createTextNode: (text) => textNode(text),
+  };
+  globalThis.document = document;
+
+  const section = element("section", "bk-where");
+  const online = element("div", "where-online-links");
+  for (const name of ["steimatzky", "booknet", "evrit"]) {
+    const link = element("a");
+    link.dataset.online = name;
+    online.append(link);
+  }
+  const simania = element("a", "where-simania");
+  const caption = element("span", "where-location-label");
+  const list = element("ul", "where-list");
+  section.append(online, simania, caption, list);
+  return { section, online, simania, list };
+}
+
+function book(patch = {}) {
+  return {
+    simania_id: Number(true),
+    title: "כותרת בדיקה",
+    author: "מחבר בדיקה",
+    ...patch,
+  };
+}
+
+function place(name, patch = {}) {
+  return {
+    id: `place-${name}`,
+    code: `code-${name}`,
+    name,
+    type: "library",
+    address: `כתובת ${name}`,
+    phone: "03-555-0100",
+    website: "https://example.test/branch",
+    lat: 32.081,
+    lng: 34.781,
+    ...patch,
+  };
+}
+
+function ok(places) {
+  return { source: "tlv-libraries", status: "ok", places };
+}
+
+function controller(section, callFunction, options = {}) {
+  return createWhereToGet(section, {
+    callFunction,
+    getLocation: () => ({ label: "תל אביב", lat: 32.0809, lng: 34.7806 }),
+    ...options,
+  });
+}
+
+function delay(ms = 0) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+describe("where-to-get", () => {
+  it("fills encoded online links synchronously and hides Simania for an English edition", () => {
+    const { section, online, simania, list } = fixture();
+    let calls = 0;
+    controller(section, async () => { calls += 1; }).show(book({ simania_id: -Number(true) }));
+
+    const query = encodeURIComponent("כותרת בדיקה מחבר בדיקה");
+    const links = online.querySelectorAll("[data-online]");
+    assert.equal(links[0].href, `https://www.steimatzky.co.il/catalogsearch/result/?q=${query}`);
+    assert.equal(links[1].href, `https://www.booknet.co.il/%D7%97%D7%99%D7%A4%D7%95%D7%A9?q=${query}`);
+    assert.equal(links[2].href, `https://www.e-vrit.co.il/search?q=${query}`);
+    assert.equal(simania.hidden, true);
+    assert.equal(list.querySelector(".where-empty").textContent, `↑${EMPTY_TEXT}`);
+    assert.equal(calls, 0);
+  });
+
+  it("shows two skeleton cards before starting the lookup in a macrotask", async () => {
+    const { section, list } = fixture();
+    let calls = 0;
+    let finish;
+    const pending = new Promise((resolve) => { finish = resolve; });
+    controller(section, () => {
+      calls += 1;
+      return pending;
+    }).show(book());
+
+    assert.equal(list.querySelectorAll(".where-skeleton").length, 2);
+    assert.equal(calls, 0);
+    await delay();
+    assert.equal(calls, 1);
+    finish(ok([]));
+    await delay();
+  });
+
+  it("renders valid places nearest first with details, labels, and available icons", async () => {
+    const { section, list } = fixture();
+    const places = [
+      place("רחוק", { lat: 32.18, lng: 34.88, type: "store" }),
+      place("ביניים", { lat: 32.09, lng: 34.79, phone: null }),
+      place("קרוב"),
+    ];
+    controller(section, async () => ok(places)).show(book());
+    await delay();
+
+    const cards = list.querySelectorAll(".where-place");
+    assert.equal(cards.length, 3);
+    assert.deepEqual(cards.map((card) => card.querySelector(".where-place-name").textContent), [
+      "קרוב",
+      "ביניים",
+      "רחוק",
+    ]);
+    assert.equal(cards[0].querySelector(".where-type").textContent, "ספרייה");
+    assert.match(cards[0].querySelector("small").textContent, /כתובת קרוב · \d+ מ׳/);
+    assert.equal(cards[1].querySelector('[aria-label="חיוג"]'), null);
+    assert.ok(cards[0].querySelector('[aria-label="חיוג"]'));
+    assert.ok(cards[0].querySelector('[aria-label="אתר"]'));
+    assert.ok(cards[0].querySelector('[aria-label="ניווט"]'));
+    assert.equal(cards[2].querySelector(".where-type").textContent, "חנות");
+  });
+
+  it("shows the exact empty state for a validated response with no places", async () => {
+    const { section, list } = fixture();
+    controller(section, async () => ok([])).show(book());
+    await delay();
+    assert.equal(list.querySelector(".where-empty").textContent, `↑${EMPTY_TEXT}`);
+  });
+
+  it("treats rejection, timeout, unknown, and malformed data as uncached empty results", async () => {
+    const cases = [
+      () => Promise.reject(new Error("failure")),
+      () => new Promise(() => {}),
+      async () => ({ source: "tlv-libraries", status: "unknown", places: [] }),
+      async () => ({ source: "tlv-libraries", status: "ok", places: [{}] }),
+    ];
+
+    for (const response of cases) {
+      const { section, list } = fixture();
+      let calls = 0;
+      const where = controller(section, () => {
+        calls += 1;
+        return response();
+      }, { timeoutMs: 5 });
+      assert.doesNotThrow(() => where.show(book()));
+      await delay(12);
+      assert.equal(list.querySelector(".where-empty").textContent, `↑${EMPTY_TEXT}`);
+
+      where.show(book());
+      await delay(12);
+      assert.equal(calls, 2, "unknown results are retried instead of cached");
+    }
+  });
+
+  it("drops a late result after another book is shown", async () => {
+    const { section, list } = fixture();
+    const resolvers = [];
+    const where = controller(section, () => new Promise((resolve) => resolvers.push(resolve)));
+    where.show(book({ title: "כותרת א" }));
+    await delay();
+    where.show(book({ simania_id: Number(true) + Number(true), title: "כותרת ב" }));
+    await delay();
+
+    resolvers[1](ok([place("חדש")]));
+    await delay();
+    resolvers[0](ok([place("ישן")]));
+    await delay();
+
+    assert.deepEqual(
+      list.querySelectorAll(".where-place-name").map((node) => node.textContent),
+      ["חדש"],
+    );
+  });
+
+  it("reuses a validated result for the same book within ten minutes", async () => {
+    const { section } = fixture();
+    let calls = 0;
+    let clock = 1000;
+    const where = controller(section, async () => {
+      calls += 1;
+      return ok([place("מטמון")]);
+    }, { now: () => clock });
+
+    where.show(book());
+    await delay();
+    clock += 9 * 60 * 1000;
+    where.show(book());
+    await delay();
+    assert.equal(calls, 1);
+  });
+
+  it("formats distances and computes a known coordinate pair within one percent", () => {
+    assert.equal(formatDistance(0.42), "450 מ׳");
+    assert.equal(formatDistance(2.14), "2.1 ק״מ");
+    const from = { lat: 32.0809, lng: 34.7806 };
+    const to = { lat: 31.7683, lng: 35.2137 };
+    assert.ok(Math.abs(distanceKm(from, to) - 53.66) / 53.66 < 0.01);
+    assert.deepEqual(
+      sortByDistance([place("רחוק", to), place("קרוב")], from).map((item) => item.name),
+      ["קרוב", "רחוק"],
+    );
+  });
+
+  it("keeps the section after the metadata in the shared card", () => {
+    const html = readFileSync(new URL("../../public/index.html", import.meta.url), "utf8");
+    assert.ok(html.indexOf('class="bk-meta"') < html.indexOf('class="bk-where"'));
+  });
+});

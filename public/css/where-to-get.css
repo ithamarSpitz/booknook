@@ -1,0 +1,192 @@
+.bk-where {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid #eee2cc;
+  color: #4d311b;
+}
+
+.bk-where h3 {
+  margin: 0 0 14px;
+}
+
+.where-online-label,
+.where-near-title {
+  display: block;
+  font-size: 14px;
+}
+
+.where-online-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 10px;
+}
+
+.where-online-links a {
+  padding: 7px 11px;
+  border-radius: 999px;
+  color: #6b3d14;
+  background: #f3e6c8;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.where-simania {
+  color: #6b3d14;
+  font-size: 12px;
+  text-decoration: underline;
+}
+
+.where-near-title {
+  margin-top: 20px;
+}
+
+.where-caption {
+  display: block;
+  margin-top: 3px;
+  color: #81684e;
+}
+
+.where-caption a {
+  color: inherit;
+}
+
+.where-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.where-place,
+.where-skeleton {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #eee2cc;
+  border-radius: 12px;
+  background: #fffaf0;
+}
+
+.where-place-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-weight: 700;
+}
+
+.where-place-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.where-type {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: #6b3d14;
+  background: #f3e6c8;
+  font-size: 11px;
+}
+
+.where-place-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 7px;
+}
+
+.where-place-line small {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: #81684e;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.where-icons {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+}
+
+.where-icon {
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #dfcfb3;
+  border-radius: 50%;
+  color: #6b3d14;
+  background: #fff;
+  line-height: 1;
+  text-decoration: none;
+}
+
+.where-empty {
+  display: flex;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #eee2cc;
+  border-radius: 12px;
+  color: #81684e;
+  background: #fffaf0;
+  font-size: 13px;
+}
+
+.where-skeleton {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 94px;
+  gap: 10px 8px;
+  overflow: hidden;
+}
+
+.where-sk-name,
+.where-sk-line,
+.where-sk-icons {
+  height: 12px;
+  border-radius: 999px;
+  background: #eadfc9;
+}
+
+.where-sk-name {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  width: 65%;
+}
+
+.where-sk-line {
+  grid-column: 1;
+  grid-row: 2;
+  width: 85%;
+}
+
+.where-sk-icons {
+  grid-column: 2;
+  grid-row: 2;
+  height: 32px;
+  margin-top: -10px;
+}
+
+.where-skeleton::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background: linear-gradient(100deg, transparent 25%, rgba(255,255,255,.65) 45%, transparent 65%);
+  animation: where-shimmer 1.2s infinite;
+  transform: translateX(100%);
+}
+
+@keyframes where-shimmer {
+  to { transform: translateX(-100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .where-skeleton::after { animation: none; }
+}

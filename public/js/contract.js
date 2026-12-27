@@ -16,6 +16,7 @@ export const FUNCTIONS = Object.freeze({
   MATCH_BY_AUTHOR: "match-by-author",
   INVITE_USER: "invite-user",
   RECOMMENDATIONS: "recommendations",
+  WHERE_TO_GET: "where-to-get",
 });
 
 export const ROUTES = Object.freeze({
