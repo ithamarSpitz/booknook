@@ -55,3 +55,6 @@ verify_jwt = true
 
 [functions.search-english]
 verify_jwt = true
+
+[functions.where-to-get]
+verify_jwt = true

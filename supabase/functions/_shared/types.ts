@@ -352,6 +352,25 @@ export interface ErrorResponse {
   error: string;
 }
 
+export type StockPlace = {
+  id: string;
+  code: string;
+  name: string;
+  type: "library" | "store";
+  address: string;
+  phone: string | null;
+  website: string | null;
+  lat: number;
+  lng: number;
+};
+
+export type WhereToGetRequest = { simania_id: number };
+export type WhereToGetResponse = {
+  source: "tlv-libraries";
+  status: "ok" | "unknown";
+  places: StockPlace[];
+};
+
 export interface SearchBooksRequest {
   query: string;
 }
