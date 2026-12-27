@@ -2372,3 +2372,14 @@ sprints:
         file: tasks/sprint-100-banner-one-line/01-banner-one-line.md
         stage: 1
         depends_on: []
+  S101-where-to-get:
+    name: Book card "where to get it" - online links, Tel Aviv library stock on demand, nearby in-stock places
+    tasks:
+      S101-T1:
+        file: tasks/sprint-101-where-to-get/01-stock-function.md
+        stage: 1
+        depends_on: []
+      S101-T2:
+        file: tasks/sprint-101-where-to-get/02-where-client.md
+        stage: 1
+        depends_on: []
