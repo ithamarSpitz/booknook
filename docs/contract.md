@@ -220,7 +220,7 @@ RLS has no client policies; service role only. Entries are fresh for 24 hours.
 
 ## Fix reports
 
-`fix_status` / `FixStatus` has the exact values `new`, `explained`, `proposed`, `approved`, `in_progress`, and `done`.
+`fix_status` / `FixStatus` has the exact values `new`, `explained`, `proposed`, `commented`, `approved`, `in_progress`, and `done`. `commented` means the reporter wrote after the latest proposal; the report is back with the team.
 
 ### `fix_reports`
 
@@ -259,12 +259,12 @@ Both tables are published to `supabase_realtime` (migration `20261227000100`). R
 | RPC | Typed arguments | Behavior |
 |---|---|---|
 | `create_fix_report` | `p_kind text`, `p_title text`, `p_body text`, `p_image_path text = null` | Atomically creates the caller's report and first user message, returning the report UUID. The image path must be null or start with the caller's user ID and `/`. |
-| `approve_fix_proposal` | `p_report_id uuid` | Owner-only and valid only at `proposed`; changes status to `approved` and appends an approval message whose body is exactly `אישרתי את ההצעה`. |
+| `approve_fix_proposal` | `p_report_id uuid` | Owner-only and valid only at `proposed` (refused at `commented`); changes status to `approved` and appends an approval message whose body is exactly `אישרתי את ההצעה`. |
 | `mark_fix_report_seen` | `p_report_id uuid` | Owner-only; sets `user_seen_at` to now. |
 
 All three RPCs are security-definer with an empty search path, atomic, and executable only by `authenticated`. The private Storage bucket is `fix-images`, limited to PNG, JPEG, and WebP files up to 5 MiB. Object paths are `<user_id>/<report_id>/<uuid>.<ext>`; authenticated readers may insert and select only objects whose first folder is their own user ID. The service role may upload operator images into that same folder.
 
-The status flow is `new` → `explained` or `proposed` → `approved` → `in_progress` → `done`. An explained report may also continue through a later proposal. Status belongs to the report chat, not an individual message. The web route is `#fix` (`ROUTES.FIX`), and `FIX_BUCKET` is `fix-images`.
+The status flow is `new` → `explained` or `proposed` → `approved` → `in_progress` → `done`. An explained report may also continue through a later proposal. The insert trigger on `fix_messages` sets a `proposed` report to `commented` when a `user` message of kind `message` arrives; other statuses are unchanged, and a later operator proposal sets `proposed` again. Status belongs to the report chat, not an individual message. The web route is `#fix` (`ROUTES.FIX`), and `FIX_BUCKET` is `fix-images`.
 
 ## Trigger
 
