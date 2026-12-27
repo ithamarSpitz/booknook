@@ -87,7 +87,18 @@ export interface FixMessage {
   kind: "message" | "proposal" | "approval" | "status";
   body: string;
   image_path: string | null;
+  image_paths?: string[] | null;
   created_at: string;
+}
+
+export const MAX_IMAGES = 5;
+
+/** Every image path of a message: `image_paths` if set, else `[image_path]`. */
+export function messageImages(
+  message: Pick<FixMessage, "image_path" | "image_paths">,
+): string[] {
+  if (message.image_paths?.length) return message.image_paths;
+  return message.image_path ? [message.image_path] : [];
 }
 
 export type ReportListRow = FixReport & { message_count: number };
@@ -318,28 +329,35 @@ export async function downloadImages(
   const saved: string[] = [];
   const target = `${dir}/${reportId}`;
   for (const message of messages) {
-    if (!message.image_path) continue;
-    const res = await call(
-      client,
-      `${client.url}/storage/v1/object/${FIX_BUCKET}/${
-        storagePath(message.image_path)
-      }`,
-    );
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    const file = message.image_path.split("/").pop() ?? message.id;
-    await client.fs.mkdir(target);
-    const path = `${target}/${file}`;
-    await client.fs.writeFile(path, bytes);
-    saved.push(path);
+    for (const imagePath of messageImages(message)) {
+      const res = await call(
+        client,
+        `${client.url}/storage/v1/object/${FIX_BUCKET}/${
+          storagePath(imagePath)
+        }`,
+      );
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      const file = imagePath.split("/").pop() ?? message.id;
+      await client.fs.mkdir(target);
+      const path = `${target}/${file}`;
+      await client.fs.writeFile(path, bytes);
+      saved.push(path);
+    }
   }
   return saved;
 }
 
-async function uploadImage(
+interface CheckedImage {
+  ext: string;
+  contentType: string;
+  bytes: Uint8Array;
+}
+
+/** Read and validate one image file (type and size) without any request. */
+async function checkImage(
   client: FixClient,
-  report: FixReport,
   imageFile: string,
-): Promise<string> {
+): Promise<CheckedImage> {
   const ext = (imageFile.split(".").pop() ?? "").toLowerCase();
   const contentType = IMAGE_TYPES[ext];
   if (!contentType) fail(client, "Image must be png, jpeg or webp");
@@ -350,6 +368,32 @@ async function uploadImage(
     fail(client, `Image file could not be read: ${imageFile}`);
   }
   if (bytes.length > MAX_IMAGE_BYTES) fail(client, "Image is larger than 5 MB");
+  return { ext, contentType, bytes };
+}
+
+/** Normalise `imageFiles` to a list and validate all of it before any request. */
+async function checkImages(
+  client: FixClient,
+  imageFiles: string | string[] | undefined,
+): Promise<CheckedImage[]> {
+  const files = imageFiles === undefined
+    ? []
+    : Array.isArray(imageFiles)
+    ? imageFiles
+    : [imageFiles];
+  if (files.length > MAX_IMAGES) {
+    fail(client, `At most ${MAX_IMAGES} images per message`);
+  }
+  const checked: CheckedImage[] = [];
+  for (const file of files) checked.push(await checkImage(client, file));
+  return checked;
+}
+
+async function uploadImage(
+  client: FixClient,
+  report: FixReport,
+  { ext, contentType, bytes }: CheckedImage,
+): Promise<string> {
   const path = `${report.user_id}/${report.id}/${crypto.randomUUID()}.${
     ext === "jpg" ? "jpeg" : ext
   }`;
@@ -370,7 +414,7 @@ async function insertMessage(
   reportId: string,
   kind: FixMessage["kind"],
   body: string,
-  imagePath: string | null,
+  imagePaths: string[] = [],
 ): Promise<FixMessage> {
   const rows = await rest<FixMessage[]>(client, "fix_messages", {
     method: "POST",
@@ -383,7 +427,8 @@ async function insertMessage(
       author: "operator",
       kind,
       body,
-      image_path: imagePath,
+      image_path: imagePaths[0] ?? null,
+      ...(imagePaths.length ? { image_paths: imagePaths } : {}),
     }),
   });
   return rows[0];
@@ -406,35 +451,38 @@ async function send(
   report: FixReport,
   kind: FixMessage["kind"],
   text: string,
-  imageFile?: string,
+  checked: CheckedImage[],
 ): Promise<FixMessage> {
-  if (!text.trim() && !imageFile) {
+  if (!text.trim() && !checked.length) {
     fail(client, "A text or an image is required");
   }
-  const imagePath = imageFile
-    ? await uploadImage(client, report, imageFile)
-    : null;
-  return await insertMessage(client, report.id, kind, text, imagePath);
+  const paths: string[] = [];
+  for (const image of checked) {
+    paths.push(await uploadImage(client, report, image));
+  }
+  return await insertMessage(client, report.id, kind, text, paths);
 }
 
 export async function postMessage(
   client: FixClient,
   reportId: string,
   text: string,
-  imageFile?: string,
+  imageFile?: string | string[],
 ): Promise<FixMessage> {
+  const checked = await checkImages(client, imageFile);
   const report = await getReport(client, reportId);
-  return await send(client, report, "message", text, imageFile);
+  return await send(client, report, "message", text, checked);
 }
 
 export async function postReply(
   client: FixClient,
   reportId: string,
   text: string,
-  imageFile?: string,
+  imageFile?: string | string[],
 ): Promise<{ message: FixMessage; status: FixStatus }> {
+  const checked = await checkImages(client, imageFile);
   const report = await getReport(client, reportId);
-  const message = await send(client, report, "message", text, imageFile);
+  const message = await send(client, report, "message", text, checked);
   let status = report.status;
   if (status === "new") {
     status = "explained";
@@ -447,11 +495,14 @@ export async function postProposal(
   client: FixClient,
   reportId: string,
   text: string,
-  imageFile?: string,
+  imageFile?: string | string[],
 ): Promise<{ message: FixMessage; status: FixStatus }> {
-  if (!imageFile) fail(client, "A proposal requires an image");
+  if (!imageFile || (Array.isArray(imageFile) && !imageFile.length)) {
+    fail(client, "A proposal requires an image");
+  }
+  const checked = await checkImages(client, imageFile);
   const report = await getReport(client, reportId);
-  const message = await send(client, report, "proposal", text, imageFile);
+  const message = await send(client, report, "proposal", text, checked);
   if (report.status !== "proposed") {
     await patchStatus(client, reportId, "proposed");
   }
@@ -473,6 +524,6 @@ export async function setStatus(
     );
   }
   await patchStatus(client, reportId, to);
-  await insertMessage(client, reportId, "status", STATUS_LABELS[to], null);
+  await insertMessage(client, reportId, "status", STATUS_LABELS[to], []);
   return { from: report.status, to };
 }

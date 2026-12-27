@@ -247,10 +247,11 @@ The index is `(user_id, updated_at desc)`. Authenticated readers may select thei
 | `author` | `text` | no | `user` or `operator` |
 | `kind` | `text` | no | `message`, `proposal`, `approval`, or `status`; default `message` |
 | `body` | `text` | no | `''`; at most 4000 characters |
-| `image_path` | `text` | yes | path inside the `fix-images` bucket |
+| `image_path` | `text` | yes | legacy single image: path inside the `fix-images` bucket; for multi-image messages it equals the first of `image_paths` |
+| `image_paths` | `text[]` | yes | 1 to 5 paths inside the `fix-images` bucket, no null elements, each in the author's owner folder (S96) |
 | `created_at` | `timestamptz` | no | `now()` |
 
-Every message has a non-empty body or an image. The index is `(report_id, created_at)`. Authenticated readers may select messages belonging to their own reports and directly insert only `author = user`, `kind = message`; an image path must begin with their user ID and `/`. They cannot update or delete messages. Operator messages use the service role.
+Every message has a non-empty body, an `image_path` or `image_paths`. Readers show `image_paths` when it is set, otherwise `[image_path]` when that is set, so single-image rows keep working. The index is `(report_id, created_at)`. Authenticated readers may select messages belonging to their own reports and directly insert only `author = user`, `kind = message`; `image_path` and every element of `image_paths` must begin with their user ID and `/`. They cannot update or delete messages. Operator messages use the service role.
 
 Both tables are published to `supabase_realtime` (migration `20261227000100`). RLS still applies to subscribers, so a reader receives only their own rows; the service role sees all.
 
@@ -258,7 +259,7 @@ Both tables are published to `supabase_realtime` (migration `20261227000100`). R
 
 | RPC | Typed arguments | Behavior |
 |---|---|---|
-| `create_fix_report` | `p_kind text`, `p_title text`, `p_body text`, `p_image_path text = null` | Atomically creates the caller's report and first user message, returning the report UUID. The image path must be null or start with the caller's user ID and `/`. |
+| `create_fix_report` | `p_kind text`, `p_title text`, `p_body text`, `p_image_path text = null`, `p_image_paths text[] = null` | Atomically creates the caller's report and first user message, returning the report UUID. Every path in both arguments must start with the caller's user ID and `/` (`22023 invalid fix image path`); more than 5 in `p_image_paths` is `22023 too many fix images`. Both columns are stored; `image_path` falls back to the first of `p_image_paths`. |
 | `approve_fix_proposal` | `p_report_id uuid` | Owner-only and valid only at `proposed` (refused at `commented`); changes status to `approved` and appends an approval message whose body is exactly `אישרתי את ההצעה`. |
 | `mark_fix_report_seen` | `p_report_id uuid` | Owner-only; sets `user_seen_at` to now. |
 

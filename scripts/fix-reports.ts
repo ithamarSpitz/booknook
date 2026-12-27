@@ -11,9 +11,11 @@
  *
  *   list [--status new]
  *   show <id> [--download <dir>]
- *   reply <id> --text "…" [--image f]
- *   message <id> --text "…" [--image f]
- *   propose <id> --text "…" --image f
+ *   reply <id> --text "…" [--image f]…
+ *   message <id> --text "…" [--image f]…
+ *   propose <id> --text "…" --image f [--image f2 …]
+ *
+ *   --image may repeat, up to 5 per message.
  *   status <id> <status> [--force]
  *
  * Add --json for JSON output. Exit: 0 ok, 1 usage error, 2 API error.
@@ -25,6 +27,7 @@ import {
   type FileIo,
   listReports,
   makeClient,
+  messageImages,
   postMessage,
   postProposal,
   postReply,
@@ -51,6 +54,7 @@ const BOOL_FLAGS = new Set(["json", "force"]);
 function parseArgs(args: string[]) {
   const positional: string[] = [];
   const flags: Record<string, string | true> = {};
+  const images: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg.startsWith("--")) {
@@ -60,6 +64,7 @@ function parseArgs(args: string[]) {
         if (value === undefined) {
           throw new UsageError(`--${name} needs a value`);
         }
+        if (name === "image") images.push(value);
         flags[name] = value;
       } else if (BOOL_FLAGS.has(name)) {
         flags[name] = true;
@@ -68,13 +73,13 @@ function parseArgs(args: string[]) {
       }
     } else positional.push(arg);
   }
-  return { positional, flags };
+  return { positional, flags, images };
 }
 
 export async function main(args: string[], io: CliIo): Promise<number> {
   let secret: string | undefined;
   try {
-    const { positional, flags } = parseArgs(args);
+    const { positional, flags, images } = parseArgs(args);
     const [command, id, third] = positional;
     const str = (name: string) =>
       typeof flags[name] === "string" ? flags[name] as string : undefined;
@@ -90,7 +95,9 @@ export async function main(args: string[], io: CliIo): Promise<number> {
     if (["reply", "message", "propose"].includes(command)) {
       need(str("text") !== undefined, `${command} needs --text`);
     }
-    if (command === "propose") need(str("image"), "propose needs --image");
+    if (command === "propose") need(images.length, "propose needs --image");
+    need(images.length <= 5, "At most 5 --image per message");
+    const imageArg = images.length ? images : undefined;
     if (command === "status") need(third, "status needs <id> <status>");
 
     const client = makeClient(
@@ -122,20 +129,20 @@ export async function main(args: string[], io: CliIo): Promise<number> {
       for (const m of chat.messages) {
         lines.push(
           `[${m.created_at}] ${m.author}/${m.kind}: ${m.body}${
-            m.image_path ? `  <${m.image_path}>` : ""
+            messageImages(m).map((p) => `  <${p}>`).join("")
           }`,
         );
       }
       for (const f of files) lines.push(`saved ${f}`);
       print({ ...chat, files }, lines.join("\n"));
     } else if (command === "reply") {
-      const r = await postReply(client, id, str("text")!, str("image"));
+      const r = await postReply(client, id, str("text")!, imageArg);
       print(r, `posted ${r.message.id}; status ${r.status}`);
     } else if (command === "message") {
-      const m = await postMessage(client, id, str("text")!, str("image"));
+      const m = await postMessage(client, id, str("text")!, imageArg);
       print(m, `posted ${m.id}`);
     } else if (command === "propose") {
-      const r = await postProposal(client, id, str("text")!, str("image"));
+      const r = await postProposal(client, id, str("text")!, imageArg);
       print(r, `proposed ${r.message.id}; status ${r.status}`);
     } else {
       const r = await setStatus(client, id, third, {

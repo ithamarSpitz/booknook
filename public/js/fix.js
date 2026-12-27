@@ -22,16 +22,19 @@ function escapeHtml(value) {
 }
 
 /** @param {{kind?: string, title?: string, body?: string, file?: {type?: string, size?: number} | null}} form */
-export function validateFixForm({ kind, title, body, file } = {}) {
+export function validateFixForm({ kind, title, body, file, files } = {}) {
   if (kind !== "bug" && kind !== "suggestion") return { ok: false, error: "נא לבחור סוג דיווח" };
   const t = String(title ?? "").trim();
   if (!t) return { ok: false, error: "נא להזין כותרת" };
   if (t.length > 120) return { ok: false, error: "הכותרת ארוכה מדי (עד 120 תווים)" };
   const text = String(body ?? "");
   if (text.length > 4000) return { ok: false, error: "הטקסט ארוך מדי (עד 4000 תווים)" };
-  if (!text.trim() && !file) return { ok: false, error: "נא לכתוב טקסט או לצרף תמונה" };
+  const list = Array.isArray(files) ? files : [];
+  if (!text.trim() && !file && !list.length) return { ok: false, error: "נא לכתוב טקסט או לצרף תמונה" };
   const fileError = validateImage(file);
   if (fileError) return { ok: false, error: fileError };
+  const filesError = validateImages(list);
+  if (filesError) return { ok: false, error: filesError };
   return { ok: true, kind, title: t, body: text.trim() };
 }
 
@@ -41,6 +44,25 @@ export function validateImage(file) {
   if (!MIME_EXT[file.type]) return "סוג הקובץ אינו נתמך (PNG, JPEG או WebP בלבד)";
   if (file.size > MAX_IMAGE_BYTES) return "התמונה גדולה מדי (עד 5MB)";
   return "";
+}
+
+export const MAX_IMAGES = 5;
+
+/** @returns {string} Hebrew error, or "" when there are at most 5 files and each one is fine. */
+export function validateImages(files) {
+  const list = Array.from(files ?? []);
+  if (list.length > MAX_IMAGES) return "אפשר לצרף עד 5 תמונות";
+  for (const f of list) {
+    const err = validateImage(f);
+    if (err) return err;
+  }
+  return "";
+}
+
+/** Images of a message: `image_paths` if set, else `[image_path]`. */
+export function messageImagePaths(m) {
+  if (Array.isArray(m?.image_paths) && m.image_paths.length) return m.image_paths;
+  return m?.image_path ? [m.image_path] : [];
 }
 
 /** @returns {string} `<userId>/<reportId>/<uuid>.<ext>` */
@@ -101,8 +123,16 @@ export function fileLabel(file) {
   return `${chars.slice(0, head).join("")}…${chars.slice(chars.length - tail).join("")}`;
 }
 
+/** Display text for the picked images: one name, or a count. */
+export function filesLabel(files) {
+  const list = Array.from(files ?? []);
+  if (list.length === 0) return NO_FILE_TEXT;
+  if (list.length === 1) return fileLabel(list[0]);
+  return `${list.length} תמונות נבחרו`;
+}
+
 const IMAGE_INPUT = `<label class="fix-file">
-  <input type="file" name="file" accept="image/png,image/jpeg,image/webp">
+  <input type="file" name="file" multiple accept="image/png,image/jpeg,image/webp">
   <span class="fix-file-btn fix-secondary">בחירת תמונה</span>
   <span class="fix-file-name">${NO_FILE_TEXT}</span>
   <button type="button" class="fix-file-clear fix-link" data-act="clear-file" hidden>הסרה</button>
@@ -120,12 +150,14 @@ export async function mount(root, ctx) {
   const toast = (m) => ctx.showToast?.(m);
   const fail = (err, fallback) => toast(err instanceof Error && err.message ? err.message : fallback);
   const field = (name) => inner.querySelector(`[name="${name}"]`);
-  const pickedFile = () => field("file")?.files?.[0] ?? null;
+  const pickedFiles = () => Array.from(field("file")?.files ?? []);
 
   /** @type {any[]} */ let reports = [];
   /** @type {any | null} */ let current = null;
   /** @type {any[]} */ let messages = [];
   /** @type {Record<string, string>} */ let urls = {};
+  /** @type {{ urls: string[], i: number } | null} */ let viewer = null;
+  const keyTarget = typeof document !== "undefined" ? document : null;
 
   async function userId() {
     const session = await ctx.api.getSession?.();
@@ -139,6 +171,49 @@ export async function mount(root, ctx) {
     const { error } = await client().storage.from(FIX_BUCKET).upload(path, file, { contentType: file.type });
     if (error) throw error;
     return path;
+  }
+
+  async function uploadAll(files, reportId) {
+    const paths = [];
+    for (const file of files) paths.push(await upload(file, reportId));
+    return paths;
+  }
+
+  /** Signed URLs of a message's images that could be loaded, in order. */
+  const messageUrls = (m) => messageImagePaths(m).map((p) => urls[p]).filter(Boolean);
+
+  function viewerHtml() {
+    if (!viewer) return "";
+    const many = viewer.urls.length > 1;
+    return `<div class="fix-viewer-backdrop" data-act="viewer-close"></div>
+      <img class="fix-viewer-img" src="${escapeHtml(viewer.urls[viewer.i])}" alt="תמונה מצורפת">
+      <button type="button" class="fix-viewer-close" data-act="viewer-close" aria-label="סגירה">✕</button>
+      ${many ? `<button type="button" class="fix-viewer-nav fix-viewer-prev" data-act="viewer-prev" aria-label="הקודמת">›</button>
+      <button type="button" class="fix-viewer-nav fix-viewer-next" data-act="viewer-next" aria-label="הבאה">‹</button>
+      <span class="fix-viewer-count">${viewer.i + 1} / ${viewer.urls.length}</span>` : ""}`;
+  }
+
+  function syncViewer() {
+    const host = inner.querySelector?.(".fix-viewer");
+    if (!host) return renderChat();
+    host.innerHTML = viewerHtml();
+    host.hidden = !viewer;
+  }
+
+  function onKey(ev) {
+    if (!viewer) return;
+    if (ev.key === "Escape") {
+      viewer = null;
+      syncViewer();
+    } else if (ev.key === "ArrowLeft") stepViewer(1);
+    else if (ev.key === "ArrowRight") stepViewer(-1);
+  }
+
+  function stepViewer(d) {
+    if (!viewer) return;
+    const n = viewer.urls.length;
+    viewer.i = (viewer.i + d + n) % n;
+    syncViewer();
   }
 
   async function loadReports() {
@@ -201,12 +276,15 @@ export async function mount(root, ctx) {
 
   function renderChat() {
     const r = current;
-    const msgs = messages.map((m) => {
-      const url = m.image_path ? urls[m.image_path] : "";
+    const msgs = messages.map((m, mi) => {
+      const list = messageUrls(m);
+      const thumbs = list.length
+        ? `<div class="fix-thumbs">${list.map((u, i) => `<button type="button" class="fix-thumb" data-act="thumb" data-m="${mi}" data-i="${i}" aria-label="תמונה ${i + 1}"><img src="${escapeHtml(u)}" alt="תמונה מצורפת" loading="lazy"></button>`).join("")}</div>`
+        : "";
       return `
       <div class="fix-msg fix-msg-${m.author === "operator" ? "operator" : "user"} fix-kind-${escapeHtml(m.kind)}">
         ${m.body ? `<p>${escapeHtml(m.body)}</p>` : ""}
-        ${url ? `<img src="${escapeHtml(url)}" alt="תמונה מצורפת" loading="lazy">` : ""}
+        ${thumbs}
         <time>${escapeHtml(fmtDate(m.created_at))}</time>
       </div>`;
     }).join("");
@@ -230,23 +308,26 @@ export async function mount(root, ctx) {
           ${IMAGE_INPUT}
           <button type="button" class="fix-primary" data-act="send">שליחה</button>
         </div>
+        <div class="fix-viewer" role="dialog" aria-modal="true"${viewer ? "" : " hidden"}>${viewerHtml()}</div>
       </div>`;
   }
 
   async function loadMessages() {
     const { data, error } = await client().from("fix_messages")
-      .select("id,author,kind,body,image_path,created_at")
+      .select("id,author,kind,body,image_path,image_paths,created_at")
       .eq("report_id", current.id)
       .order("created_at", { ascending: true });
     if (error) throw error;
     messages = data ?? [];
     for (const m of messages) {
-      if (!m.image_path || urls[m.image_path]) continue;
-      try {
-        const res = await client().storage.from(FIX_BUCKET).createSignedUrl(m.image_path, 3600);
-        if (res?.data?.signedUrl) urls[m.image_path] = res.data.signedUrl;
-      } catch {
-        // A missing image should not hide the conversation.
+      for (const p of messageImagePaths(m)) {
+        if (urls[p]) continue;
+        try {
+          const res = await client().storage.from(FIX_BUCKET).createSignedUrl(p, 3600);
+          if (res?.data?.signedUrl) urls[p] = res.data.signedUrl;
+        } catch {
+          // A missing image should not hide the conversation.
+        }
       }
     }
   }
@@ -255,6 +336,7 @@ export async function mount(root, ctx) {
     const report = reports.find((r) => r.id === id);
     if (!report) return;
     current = report;
+    viewer = null;
     messages = [];
     try {
       await loadMessages();
@@ -274,24 +356,25 @@ export async function mount(root, ctx) {
   }
 
   async function submitReport() {
-    const file = pickedFile();
+    const files = pickedFiles();
     const kind = inner.querySelector('[name="kind"]:checked')?.value ?? field("kind")?.value;
     const checked = validateFixForm({
       kind,
       title: field("title")?.value,
       body: field("body")?.value,
-      file,
+      files,
     });
     if (!checked.ok) return showFormError(checked.error);
     showFormError("");
     // The image goes under <uid>/pending/ and its path rides along with the report,
     // so the report and its first message are created atomically (also for image-only reports).
-    const path = file ? await upload(file, "pending") : null;
+    const paths = await uploadAll(files, "pending");
     const { error } = await client().rpc(RPCS.CREATE_FIX_REPORT.name, {
       p_kind: checked.kind,
       p_title: checked.title,
       p_body: checked.body,
-      p_image_path: path,
+      p_image_path: paths[0] ?? null,
+      p_image_paths: paths.length ? paths : null,
     });
     if (error) throw error;
     toast("הדיווח נשלח");
@@ -301,19 +384,20 @@ export async function mount(root, ctx) {
   }
 
   async function sendMessage() {
-    const file = pickedFile();
+    const files = pickedFiles();
     const body = String(field("message")?.value ?? "").trim();
-    if (!body && !file) return toast("נא לכתוב הודעה או לצרף תמונה");
+    if (!body && !files.length) return toast("נא לכתוב הודעה או לצרף תמונה");
     if (body.length > 4000) return toast("ההודעה ארוכה מדי (עד 4000 תווים)");
-    const fileError = validateImage(file);
+    const fileError = validateImages(files);
     if (fileError) return toast(fileError);
-    const path = file ? await upload(file, current.id) : null;
+    const paths = await uploadAll(files, current.id);
     const { error } = await client().from("fix_messages").insert({
       report_id: current.id,
       author: "user",
       kind: "message",
       body,
-      image_path: path,
+      image_path: paths[0] ?? null,
+      image_paths: paths.length ? paths : null,
     });
     if (error) throw error;
     // A reader message answers the proposal: hide the buttons at once, then take the server's word.
@@ -350,21 +434,35 @@ export async function mount(root, ctx) {
       const box = el.closest?.(".fix-file");
       const input = box?.querySelector?.('input[type="file"]');
       if (input) input.value = "";
-      syncFileLabel(box, null);
+      syncFileLabel(box, []);
     },
+    thumb: async (el) => {
+      const m = messages[Number(el.dataset.m)];
+      const list = m ? messageUrls(m) : [];
+      const i = Number(el.dataset.i);
+      if (!list[i]) return;
+      viewer = { urls: list, i };
+      syncViewer();
+    },
+    "viewer-close": async () => {
+      viewer = null;
+      syncViewer();
+    },
+    "viewer-prev": async () => stepViewer(-1),
+    "viewer-next": async () => stepViewer(1),
   };
 
-  function syncFileLabel(box, file) {
+  function syncFileLabel(box, files) {
     const name = box?.querySelector?.(".fix-file-name");
-    if (name) name.textContent = fileLabel(file);
+    if (name) name.textContent = filesLabel(files);
     const clear = box?.querySelector?.(".fix-file-clear");
-    if (clear) clear.hidden = !file;
+    if (clear) clear.hidden = !files.length;
   }
 
   function onChange(ev) {
     const input = ev.target;
     if (input?.name !== "file") return;
-    syncFileLabel(input.closest?.(".fix-file"), input.files?.[0] ?? null);
+    syncFileLabel(input.closest?.(".fix-file"), Array.from(input.files ?? []));
   }
 
   async function onClick(ev) {
@@ -387,6 +485,7 @@ export async function mount(root, ctx) {
 
   inner.addEventListener("click", onClick);
   inner.addEventListener("change", onChange);
+  keyTarget?.addEventListener("keydown", onKey);
   inner.innerHTML = `<p class="fix-empty" role="status">טוען…</p>`;
   await loadReports();
   if (alive) renderList();
@@ -395,6 +494,7 @@ export async function mount(root, ctx) {
     alive = false;
     inner.removeEventListener?.("click", onClick);
     inner.removeEventListener?.("change", onChange);
+    keyTarget?.removeEventListener("keydown", onKey);
     inner.innerHTML = "";
   };
 }

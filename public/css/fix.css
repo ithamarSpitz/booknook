@@ -90,7 +90,30 @@
 .fix-thread { display: flex; flex-direction: column; gap: 10px; margin: 8px 0 14px; }
 .fix-msg { max-width: 85%; padding: 10px 14px; border-radius: 14px; overflow-wrap: anywhere; }
 .fix-msg p { margin: 0; white-space: pre-wrap; line-height: 1.5; }
-.fix-msg img { display: block; max-width: 100%; max-height: 320px; margin-top: 8px; border-radius: 8px; }
+.fix-thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.fix-thumb {
+  flex: none; width: 76px; height: 76px; padding: 0; overflow: hidden; cursor: pointer;
+  background: #fffdf8; border: 1.5px solid #d9c9ad; border-radius: 8px;
+}
+.fix-thumb:focus-visible { outline: 3px solid var(--accent, #b3541e); outline-offset: 2px; }
+.fix-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+.fix-viewer { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; }
+.fix-viewer[hidden] { display: none; }
+.fix-viewer-backdrop { position: absolute; inset: 0; background: rgba(30, 20, 10, .85); }
+.fix-viewer-img {
+  position: relative; max-width: 94vw; max-height: 82vh; object-fit: contain; border-radius: 8px; background: #fff;
+}
+.fix-viewer-close, .fix-viewer-nav {
+  position: absolute; width: 44px; height: 44px; border: 0; border-radius: 50%;
+  background: #fffdf8; color: var(--ink, #3a2a18); font: 700 22px/44px "Assistant", sans-serif;
+  text-align: center; padding: 0; cursor: pointer;
+}
+.fix-viewer-close { top: 14px; left: 14px; }
+.fix-viewer-nav { top: 50%; margin-top: -22px; }
+.fix-viewer-prev { right: 10px; }
+.fix-viewer-next { left: 10px; }
+.fix-viewer-count { position: absolute; bottom: 18px; left: 0; right: 0; text-align: center; color: #fff; font-size: 14px; }
 .fix-msg time { display: block; margin-top: 6px; font-size: 11px; color: var(--muted, #6b5a48); }
 .fix-msg-user { align-self: flex-start; background: #efe5d2; }
 .fix-msg-operator { align-self: flex-end; background: #e3ecd9; }
