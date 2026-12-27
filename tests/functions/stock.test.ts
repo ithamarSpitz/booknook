@@ -1,5 +1,7 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import {
+  authorKey,
+  authorSearchWord,
   inStockCodes,
   matchesBook,
   normTitle,
@@ -111,4 +113,23 @@ Deno.test("matchesBook checks each credit separately and tolerates absent credit
     matchesBook({ pnx: { display: { title: ["ספר לדוגמה"] } } }, book),
     false,
   );
+});
+
+Deno.test("authorKey returns the normalized last word with two letters or more", () => {
+  assertEquals(authorKey("נועה בְּדוּיָה."), "בדויה");
+  assertEquals(authorKey("Nobody MADEUP"), "madeup");
+  assertEquals(authorKey("נועה ב"), "");
+  assertEquals(authorKey(""), "");
+  assertEquals(authorKey(null), "");
+});
+
+Deno.test("authorSearchWord keeps an inner geresh and trims outer quotes", () => {
+  assertEquals(authorSearchWord("נועה ג'דויה"), "ג'דויה");
+  assertEquals(authorSearchWord("נועה צ׳דויה"), "צ׳דויה");
+  assertEquals(authorSearchWord('נועה "בְּדוּיָה"'), "בדויה");
+  assertEquals(authorSearchWord("נועה ׳בדויה׳"), "בדויה");
+  assertEquals(authorSearchWord("Nobody 'MADEUP״ "), "madeup");
+  assertEquals(authorSearchWord("נועה ב'"), "");
+  assertEquals(authorSearchWord(""), "");
+  assertEquals(authorSearchWord(null), "");
 });

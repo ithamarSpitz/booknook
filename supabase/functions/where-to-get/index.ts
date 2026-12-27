@@ -1,5 +1,9 @@
 import { requireUser, serviceClient } from "../_shared/db.ts";
-import { inStockCodes, placesFor } from "../_shared/stock.ts";
+import {
+  authorSearchWord,
+  inStockCodes,
+  placesFor,
+} from "../_shared/stock.ts";
 import type {
   StockPlace,
   WhereToGetRequest,
@@ -49,6 +53,18 @@ async function timedFetch(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * A field query returns only the book's own records; a free-text query is ranked
+ * differently between requests and can return none of them.
+ */
+function searchQuery(book: Book): string {
+  // Commas and semicolons separate Primo query clauses.
+  const clean = (value: string) => value.replace(/[,;]/g, " ");
+  const title = `title,contains,${clean(book.title)},AND`;
+  const author = clean(authorSearchWord(book.author));
+  return author ? `${title};creator,contains,${author},AND` : title;
 }
 
 class UpstreamStatusError extends Error {
@@ -142,8 +158,9 @@ export async function lookupTlvLibraries(
         lang: "he",
         tab: "Everything",
         scope: "MyInstitution",
-        q: `any,contains,${book.title} ${book.author ?? ""}`.trim(),
-        limit: "10",
+        q: searchQuery(book),
+        mode: "advanced",
+        limit: "20",
         offset: "0",
         sort: "rank",
         skipDelivery: "N",

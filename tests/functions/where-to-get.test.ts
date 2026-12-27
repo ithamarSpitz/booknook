@@ -1,6 +1,9 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { HttpError } from "../../supabase/functions/_shared/utils.ts";
-import { createHandler } from "../../supabase/functions/where-to-get/index.ts";
+import {
+  createHandler,
+  lookupTlvLibraries,
+} from "../../supabase/functions/where-to-get/index.ts";
 
 type CacheRow = {
   key: string;
@@ -214,7 +217,9 @@ Deno.test("where-to-get fetches token and stock with the honest user agent, then
     new URL(calls[0].url).searchParams.get("viewId"),
     "972SZA_INST:972SZA",
   );
-  assert(calls[1].url.includes("q=any%2Ccontains%2C"));
+  const search = new URL(calls[1].url).searchParams;
+  assert(search.get("q")?.startsWith("title,contains,"));
+  assertEquals(search.get("mode"), "advanced");
   assertEquals(value.cacheWrites, 1);
 
   const second = await handler(request());
@@ -575,4 +580,69 @@ Deno.test("where-to-get drops a guest token that the search rejects", async () =
   assertEquals((await (await handler(request(102))).json()).status, "ok");
   assertEquals(paths.length, 4);
   assert(paths[2].endsWith("/guestJwt"));
+});
+
+async function searchParamsFor(book: { title: string; author: string | null }) {
+  const urls: string[] = [];
+  let tokens = 0;
+  const fetcher = (async (input: string | URL | Request) => {
+    const url = String(input);
+    urls.push(url);
+    if (url.includes("/guestJwt")) {
+      tokens++;
+      return Response.json("synthetic-jwt");
+    }
+    return Response.json({ docs: [] });
+  }) as typeof fetch;
+  await lookupTlvLibraries(book, fetcher);
+  assertEquals(urls.length, 2);
+  await lookupTlvLibraries(book, fetcher);
+  assertEquals(urls.length, 3);
+  assertEquals(tokens, 1);
+  assertEquals(urls[1], urls[2]);
+  return new URL(urls[1]).searchParams;
+}
+
+Deno.test("where-to-get searches by title and creator fields in advanced mode", async () => {
+  const search = await searchParamsFor({
+    title: "ספר לדוגמה",
+    author: "נועה בדויה",
+  });
+  assertEquals(
+    search.get("q"),
+    "title,contains,ספר לדוגמה,AND;creator,contains,בדויה,AND",
+  );
+  assertEquals(search.get("mode"), "advanced");
+  assertEquals(search.get("limit"), "20");
+});
+
+Deno.test("where-to-get keeps an inner geresh in the creator clause", async () => {
+  const search = await searchParamsFor({
+    title: "ספר לדוגמה",
+    author: "נועה ג'דויה",
+  });
+  assertEquals(
+    search.get("q"),
+    "title,contains,ספר לדוגמה,AND;creator,contains,ג'דויה,AND",
+  );
+});
+
+Deno.test("where-to-get strips query separators from the title and author word", async () => {
+  const search = await searchParamsFor({
+    title: "ספר,לדוגמה;שני",
+    author: "נועה בדויה;",
+  });
+  assertEquals(
+    search.get("q"),
+    "title,contains,ספר לדוגמה שני,AND;creator,contains,בדויה ,AND",
+  );
+});
+
+Deno.test("where-to-get omits the creator clause without a usable author", async () => {
+  for (const author of [null, "", "נועה ב'"]) {
+    const search = await searchParamsFor({ title: "ספר לדוגמה", author });
+    assertEquals(search.get("q"), "title,contains,ספר לדוגמה,AND");
+    assertEquals(search.get("mode"), "advanced");
+    assertEquals(search.get("limit"), "20");
+  }
 });
