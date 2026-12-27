@@ -61,6 +61,7 @@
 .fix-chip { background: #efe5d2; color: #6b4a2a; }
 .fix-chip-bug { background: #f6dcd2; color: #8a3213; }
 .fix-status { background: #e3ecd9; color: #3f5a24; }
+.fix-status-commented { background: #efe5d2; color: var(--muted, #6b5a48); }
 .fix-status-proposed { background: #fbe9bd; color: #7a5600; }
 .fix-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent, #b3541e); margin-inline-start: auto; }
 .fix-meta { display: flex; gap: 8px; margin: 0 0 14px; }

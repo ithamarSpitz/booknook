@@ -6,6 +6,7 @@ const STATUS_LABELS = {
   new: "חדש",
   explained: "הוסבר",
   proposed: "הוצעה הצעה",
+  commented: "התקבלה הערה, אצל הצוות",
   approved: "אושר",
   in_progress: "בטיפול",
   done: "הושלם",
@@ -315,6 +316,12 @@ export async function mount(root, ctx) {
       image_path: path,
     });
     if (error) throw error;
+    // A reader message answers the proposal: hide the buttons at once, then take the server's word.
+    if (current.status === "proposed") current.status = "commented";
+    const id = current.id;
+    await loadReports();
+    const fresh = reports.find((r) => r.id === id);
+    if (fresh) current = fresh;
     await loadMessages();
     if (alive) renderChat();
   }
