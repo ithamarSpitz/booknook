@@ -128,6 +128,12 @@
   text-decoration: none;
 }
 
+.where-icon svg {
+  display: block;
+  width: 15px;
+  height: 15px;
+}
+
 .where-empty {
   display: flex;
   gap: 8px;
@@ -142,14 +148,13 @@
 .where-skeleton {
   position: relative;
   display: grid;
-  grid-template-columns: 1fr 94px;
+  grid-template-columns: 1fr auto;
   gap: 10px 8px;
   overflow: hidden;
 }
 
 .where-sk-name,
-.where-sk-line,
-.where-sk-icons {
+.where-sk-line {
   height: 12px;
   border-radius: 999px;
   background: #eadfc9;
@@ -164,14 +169,23 @@
 .where-sk-line {
   grid-column: 1;
   grid-row: 2;
+  align-self: center;
   width: 85%;
 }
 
 .where-sk-icons {
   grid-column: 2;
   grid-row: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.where-sk-icon {
+  width: 32px;
   height: 32px;
-  margin-top: -10px;
+  border-radius: 50%;
+  background: #eadfc9;
 }
 
 .where-skeleton::after {
