@@ -2353,3 +2353,8 @@ sprints:
         stage: 2
         depends_on:
           - S98-T1
+      S98-T3:
+        file: tasks/sprint-98-live-updates/03-thread-scroll.md
+        stage: 3
+        depends_on:
+          - S98-T2
