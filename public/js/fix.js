@@ -182,15 +182,19 @@ export async function mount(root, ctx) {
   /** Signed URLs of a message's images that could be loaded, in order. */
   const messageUrls = (m) => messageImagePaths(m).map((p) => urls[p]).filter(Boolean);
 
+  const chevron = (d) => `<svg class="fix-viewer-chevron" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+  const CHEVRON_RIGHT = chevron("M9 5l7 7-7 7");
+  const CHEVRON_LEFT = chevron("M15 5l-7 7 7 7");
+
   function viewerHtml() {
     if (!viewer) return "";
     const many = viewer.urls.length > 1;
     return `<div class="fix-viewer-backdrop" data-act="viewer-close"></div>
       <img class="fix-viewer-img" src="${escapeHtml(viewer.urls[viewer.i])}" alt="תמונה מצורפת">
       <button type="button" class="fix-viewer-close" data-act="viewer-close" aria-label="סגירה">✕</button>
-      ${many ? `<button type="button" class="fix-viewer-nav fix-viewer-prev" data-act="viewer-prev" aria-label="הקודמת">›</button>
-      <button type="button" class="fix-viewer-nav fix-viewer-next" data-act="viewer-next" aria-label="הבאה">‹</button>
-      <span class="fix-viewer-count">${viewer.i + 1} / ${viewer.urls.length}</span>` : ""}`;
+      ${many ? `<button type="button" class="fix-viewer-nav fix-viewer-prev" data-act="viewer-prev" aria-label="הקודמת">${CHEVRON_RIGHT}</button>
+      <button type="button" class="fix-viewer-nav fix-viewer-next" data-act="viewer-next" aria-label="הבאה">${CHEVRON_LEFT}</button>
+      <span class="fix-viewer-count" dir="ltr">${viewer.i + 1} / ${viewer.urls.length}</span>` : ""}`;
   }
 
   function syncViewer() {
