@@ -2327,3 +2327,10 @@ sprints:
         file: tasks/sprint-95-fix-proposal-answered/01-proposal-answered.md
         stage: 1
         depends_on: []
+  S96-fix-multi-images:
+    name: Fix page - up to 5 images per message (form, chat, CLI), thumbnails + full-size viewer, legacy single image kept
+    tasks:
+      S96-T1:
+        file: tasks/sprint-96-fix-multi-images/01-fix-multi-images.md
+        stage: 1
+        depends_on: []
