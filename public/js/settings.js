@@ -1,5 +1,6 @@
 import { ROUTES } from "./contract.js";
 import { libraryTitle, saveDisplayName } from "./data.js";
+import { CITIES, getLocation, saveLocation } from "./location.js";
 
 /**
  * @param {string | null | undefined} name
@@ -10,6 +11,34 @@ export function validateDisplayName(name) {
     return { ok: false, error: "נא להזין שם תצוגה" };
   }
   return { ok: true, value };
+}
+
+export function saveCitySelection(value) {
+  const city = CITIES[Number(value)];
+  return city ? saveLocation({ ...city, kind: "city" }) : false;
+}
+
+export function saveDeviceLocation(geolocation, showToast) {
+  return new Promise((resolve) => {
+    if (!geolocation) {
+      showToast?.("לא הצלחנו לקבל מיקום");
+      resolve(false);
+      return;
+    }
+    geolocation.getCurrentPosition(
+      (position) => resolve(saveLocation({
+        label: "המיקום שלי",
+        lat: position.coords.latitude,
+        lng: position.coords.longitude,
+        kind: "gps",
+      })),
+      () => {
+        showToast?.("לא הצלחנו לקבל מיקום");
+        resolve(false);
+      },
+      { timeout: 10000 },
+    );
+  });
 }
 
 /**
@@ -38,6 +67,19 @@ export async function mount(root, ctx) {
         <p class="settings-field-error" role="alert" hidden></p>
         <button type="submit" class="settings-save">שמירה</button>
       </form>
+      <section class="settings-location">
+        <h2>מיקום למרחקים</h2>
+        <p>המרחק מחושב מ: <strong class="settings-location-current"></strong></p>
+        <button type="button" class="settings-use-location">להשתמש במיקום שלי</button>
+        <label class="settings-field">
+          <span>או לבחור עיר</span>
+          <select class="settings-city">
+            <option value="">בחירת עיר</option>
+            ${CITIES.map((city, index) => `<option value="${index}">${city.label}</option>`).join("")}
+          </select>
+        </label>
+        <small>המיקום נשמר רק במכשיר הזה.</small>
+      </section>
       <button type="button" class="settings-logout">התנתק</button>
     </div>
   `;
@@ -47,6 +89,17 @@ export async function mount(root, ctx) {
   const fieldError = root.querySelector(".settings-field-error");
   const saveBtn = root.querySelector(".settings-save");
   const logoutBtn = root.querySelector(".settings-logout");
+  const locationCurrent = root.querySelector(".settings-location-current");
+  const useLocationBtn = root.querySelector(".settings-use-location");
+  const citySelect = root.querySelector(".settings-city");
+
+  function showCurrentLocation() {
+    const currentLocation = getLocation();
+    if (locationCurrent) locationCurrent.textContent = currentLocation.label;
+    const cityIndex = CITIES.findIndex((city) => city.label === currentLocation.label);
+    if (citySelect && cityIndex >= 0) citySelect.value = String(cityIndex);
+  }
+  showCurrentLocation();
 
   if (nameInput instanceof HTMLInputElement) {
     nameInput.value = displayName;
@@ -114,11 +167,27 @@ export async function mount(root, ctx) {
     }
   }
 
+  function onCityChange() {
+    if (!saveCitySelection(citySelect?.value)) return;
+    showCurrentLocation();
+  }
+
+  async function onUseLocation() {
+    const geolocation = globalThis.navigator?.geolocation;
+    if (useLocationBtn) useLocationBtn.disabled = true;
+    if (await saveDeviceLocation(geolocation, ctx.showToast)) showCurrentLocation();
+    if (useLocationBtn) useLocationBtn.disabled = false;
+  }
+
   form?.addEventListener("submit", onSubmit);
   logoutBtn?.addEventListener("click", onLogout);
+  citySelect?.addEventListener("change", onCityChange);
+  useLocationBtn?.addEventListener("click", onUseLocation);
 
   return () => {
     form?.removeEventListener("submit", onSubmit);
     logoutBtn?.removeEventListener("click", onLogout);
+    citySelect?.removeEventListener("change", onCityChange);
+    useLocationBtn?.removeEventListener("click", onUseLocation);
   };
 }

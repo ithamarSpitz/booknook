@@ -1,0 +1,272 @@
+import { FUNCTIONS } from "./contract.js";
+
+const CACHE_MS = 10 * 60 * 1000;
+const EMPTY_TEXT = "לא נמצא במלאי בסביבתך. אפשר להשיג אותו דרך הכפתורים באינטרנט למעלה.";
+
+export function onlineLinks(book) {
+  const query = encodeURIComponent(`${book?.title ?? ""} ${book?.author ?? ""}`.trim());
+  return {
+    steimatzky: `https://www.steimatzky.co.il/catalogsearch/result/?q=${query}`,
+    booknet: `https://www.booknet.co.il/%D7%97%D7%99%D7%A4%D7%95%D7%A9?q=${query}`,
+    evrit: `https://www.e-vrit.co.il/search?q=${query}`,
+    simania: Number(book?.simania_id) > 0
+      ? `https://simania.co.il/bookdetails.php?item_id=${book.simania_id}`
+      : null,
+  };
+}
+
+export function distanceKm(a, b) {
+  const radians = (degrees) => degrees * Math.PI / 180;
+  const lat1 = radians(a.lat);
+  const lat2 = radians(b.lat);
+  const dLat = lat2 - lat1;
+  const dLng = radians(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2
+    + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
+export function formatDistance(km) {
+  if (km < 1) return `${Math.ceil(km * 1000 / 50) * 50} מ׳`;
+  return `${km.toFixed(1)} ק״מ`;
+}
+
+export function sortByDistance(places, from) {
+  return places
+    .map((place) => ({ ...place, distanceKm: distanceKm(from, place) }))
+    .sort((a, b) => a.distanceKm - b.distanceKm);
+}
+
+function validPlace(place) {
+  return place && typeof place === "object"
+    && (typeof place.id === "string" || Number.isFinite(place.id))
+    && (typeof place.code === "string" || Number.isFinite(place.code))
+    && typeof place.name === "string" && place.name.length > 0
+    && (place.type === "library" || place.type === "store")
+    && typeof place.address === "string"
+    && (place.phone === null || typeof place.phone === "string")
+    && (place.website === null || typeof place.website === "string")
+    && Number.isFinite(place.lat) && Number.isFinite(place.lng);
+}
+
+function validatedPlaces(response) {
+  if (!response || response.source !== "tlv-libraries" || response.status !== "ok"
+    || !Array.isArray(response.places) || !response.places.every(validPlace)) return null;
+  return response.places;
+}
+
+function withTimeout(promise, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("timeout")), timeoutMs);
+    Promise.resolve(promise).then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error) => { clearTimeout(timer); reject(error); },
+    );
+  });
+}
+
+function iconLink(label, href, text, external = false) {
+  const link = document.createElement("a");
+  link.className = "where-icon";
+  link.href = href;
+  link.setAttribute("aria-label", label);
+  link.textContent = text;
+  if (external) {
+    link.target = "_blank";
+    link.rel = "noopener";
+  }
+  return link;
+}
+
+export function createWhereToGet(sectionEl, {
+  callFunction,
+  getLocation,
+  timeoutMs = 3500,
+  now = () => Date.now(),
+}) {
+  const links = sectionEl.querySelectorAll("[data-online]");
+  const simaniaLink = sectionEl.querySelector(".where-simania");
+  const caption = sectionEl.querySelector(".where-location-label");
+  const list = sectionEl.querySelector(".where-list");
+  const cache = new Map();
+  let token = 0;
+
+  // Each entry owns its call and settlement state; another source can be appended here.
+  const sources = [{ name: FUNCTIONS.WHERE_TO_GET }];
+
+  function fillOnline(book) {
+    const urls = onlineLinks(book);
+    for (const link of links) link.href = urls[link.dataset.online];
+    if (simaniaLink) {
+      simaniaLink.hidden = !urls.simania;
+      if (urls.simania) simaniaLink.href = urls.simania;
+    }
+  }
+
+  const sourceViews = sources.map((source, index) => {
+    if (index === 0) return { source, list };
+    const sourceList = document.createElement("ul");
+    sourceList.className = "where-list";
+    sourceList.dataset.whereSource = source.name;
+    list.after(sourceList);
+    return { source, list: sourceList };
+  });
+
+  function clearLists() {
+    for (const view of sourceViews) view.list.replaceChildren();
+  }
+
+  function skeletons(target) {
+    target.replaceChildren();
+    for (let i = 0; i < 2; i += 1) {
+      const item = document.createElement("li");
+      item.className = "where-skeleton";
+      item.setAttribute("aria-busy", "true");
+      const name = document.createElement("span");
+      name.className = "where-sk-name";
+      const line = document.createElement("span");
+      line.className = "where-sk-line";
+      const icons = document.createElement("span");
+      icons.className = "where-sk-icons";
+      item.append(name, line, icons);
+      target.append(item);
+    }
+  }
+
+  function renderEmpty() {
+    clearLists();
+    const empty = document.createElement("div");
+    empty.className = "where-empty";
+    const icon = document.createElement("span");
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = "↑";
+    const text = document.createElement("span");
+    text.textContent = EMPTY_TEXT;
+    empty.append(icon, text);
+    list.append(empty);
+  }
+
+  function renderPlaces(target, places, from) {
+    target.replaceChildren();
+    for (const place of sortByDistance(places, from)) {
+      const item = document.createElement("li");
+      item.className = "where-place";
+
+      const heading = document.createElement("div");
+      heading.className = "where-place-heading";
+      const name = document.createElement("span");
+      name.className = "where-place-name";
+      name.textContent = place.name;
+      const type = document.createElement("span");
+      type.className = "where-type";
+      type.textContent = place.type === "library" ? "ספרייה" : "חנות";
+      heading.append(name, type);
+
+      const second = document.createElement("div");
+      second.className = "where-place-line";
+      const detail = document.createElement("small");
+      detail.append(document.createTextNode(`${place.address} · `));
+      const distance = document.createElement("bdi");
+      distance.textContent = formatDistance(place.distanceKm);
+      detail.append(distance);
+      const icons = document.createElement("span");
+      icons.className = "where-icons";
+      if (place.phone) {
+        const digits = place.phone.replace(/\D/g, "");
+        if (digits) icons.append(iconLink("חיוג", `tel:${digits}`, "📞"));
+      }
+      if (place.website) icons.append(iconLink("אתר", place.website, "🌐", true));
+      const destination = `${place.lat},${place.lng}`;
+      icons.append(iconLink(
+        "ניווט",
+        `https://www.google.com/maps/dir/?api=1&destination=${destination}`,
+        "➤",
+        true,
+      ));
+      second.append(detail, icons);
+      item.append(heading, second);
+      target.append(item);
+    }
+  }
+
+  function clear() {
+    token += 1;
+    sectionEl.hidden = true;
+    clearLists();
+  }
+
+  function show(book) {
+    const mine = ++token;
+    const from = getLocation();
+    sectionEl.hidden = false;
+    fillOnline(book);
+    if (caption) caption.textContent = from.label;
+    for (const view of sourceViews) skeletons(view.list);
+
+    const simaniaId = Number(book?.simania_id);
+    if (!Number.isFinite(simaniaId) || simaniaId <= 0) {
+      renderEmpty();
+      return;
+    }
+
+    const cached = cache.get(simaniaId);
+    if (cached && now() - cached.at < CACHE_MS) {
+      const allPlaces = sourceViews.flatMap((view) => {
+        const result = cached.results.find((entry) => entry.source === view.source.name);
+        const places = result?.places ?? [];
+        renderPlaces(view.list, places, from);
+        return places;
+      });
+      if (!allPlaces.length) renderEmpty();
+      return;
+    }
+
+    setTimeout(() => {
+      if (mine !== token) return;
+      const states = sourceViews.map((view) => ({
+        ...view,
+        places: [],
+        settled: false,
+        validated: false,
+      }));
+      for (const state of states) {
+        void (async () => {
+          try {
+            const response = await withTimeout(
+              callFunction(state.source.name, { simania_id: simaniaId }),
+              timeoutMs,
+            );
+            const places = validatedPlaces(response);
+            if (places !== null) {
+              if (mine !== token) return;
+              state.places = places;
+              state.validated = true;
+            }
+          } catch {
+            // A source failure is an unknown result and remains invisible.
+          } finally {
+            state.settled = true;
+            if (mine !== token) return;
+            if (state.validated) renderPlaces(state.list, state.places, from);
+            else state.list.replaceChildren();
+            const allPlaces = states.flatMap((entry) => entry.places);
+            if (states.every((entry) => entry.settled)) {
+              if (states.every((entry) => entry.validated)) {
+                cache.set(simaniaId, {
+                  at: now(),
+                  results: states.map((entry) => ({
+                    source: entry.source.name,
+                    places: entry.places,
+                  })),
+                });
+              }
+              if (!allPlaces.length) renderEmpty();
+            }
+          }
+        })();
+      }
+    }, 0);
+  }
+
+  return { show, clear };
+}

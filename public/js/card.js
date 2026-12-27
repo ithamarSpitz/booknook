@@ -7,6 +7,8 @@ import {
   moveBook,
   removeBook,
 } from "./data.js";
+import { getLocation } from "./location.js";
+import { createWhereToGet } from "./where-to-get.js";
 
 /**
  * @param {HTMLElement} overlay `.bk` element
@@ -17,6 +19,7 @@ import {
  *   getLibrary?: () => import('./data.js').LibraryState | null,
  *   setLibrary?: (s: import('./data.js').LibraryState) => void,
  *   onLibraryChange: () => Promise<void>,
+ *   callFunction?: (name: string, body: Record<string, unknown>) => Promise<unknown>,
  * }} deps
  */
 export function createCard(overlay, deps) {
@@ -33,6 +36,13 @@ export function createCard(overlay, deps) {
   const moveSelect = overlay.querySelector(".bk-move select");
   const removeBtn = overlay.querySelector(".bk-remove");
   const cardEl = $(".bk-card");
+  const whereEl = $(".bk-where");
+  const where = whereEl && (deps.callFunction || deps.api?.callFunction)
+    ? createWhereToGet(whereEl, {
+      callFunction: deps.callFunction || deps.api.callFunction,
+      getLocation,
+    })
+    : null;
 
   let current = null;
   let shelves = [];
@@ -160,9 +170,15 @@ export function createCard(overlay, deps) {
     overlay.classList.add("on");
     document.body.style.overflow = "hidden";
     $(".bk-x")?.focus({ preventScroll: true });
+    try {
+      where?.show(book);
+    } catch {
+      where?.clear();
+    }
   }
 
   function close() {
+    where?.clear();
     overlay.classList.remove("on");
     document.body.style.overflow = "";
     current = null;
@@ -238,6 +254,7 @@ export function createCard(overlay, deps) {
   overlay.addEventListener("click", (e) => {
     if (e.target === overlay || e.target.closest(".bk-x")) close();
   });
+  whereEl?.querySelector('.where-caption a[href="#settings"]')?.addEventListener("click", close);
   addEventListener("keydown", (e) => {
     if (e.key === "Escape" && overlay.classList.contains("on")) close();
   });
