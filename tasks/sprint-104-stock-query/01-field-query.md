@@ -49,11 +49,12 @@ No specific book may appear in code, tests or config:
    - `limit = "20"`;
    - every other parameter, the token handling, the 3 s budget and the request count stay the same.
    - Strip any `,` and `;` from the title and the author key before building `q` (they are Primo query separators), and replace them with a space.
+   - Planner amendment (2026-12-28): the query word may differ from `authorKey`. Use `authorSearchWord(author)`, which is the author's last whitespace-separated word, lowercased, with niqqud removed. A geresh or apostrophe **inside** the word is kept (`'`, `׳`; Hebrew names like `ד'` and `צ'` are tokenized with it, and cutting there leaves a fragment). Quote marks and gereshes at the **start or end** of the word are trimmed (`'`, `"`, `׳`, `״`). If fewer than 2 letters remain, there's no creator clause. `matchesBook` keeps using `authorKey`.
 3. `matchesBook` / `inStockCodes` filtering stays as it is (exact normalized title plus the author check). The field query only narrows what Primo returns.
 
 ## Tests (add)
 
-1. `stock.test.ts`: `authorKey` returns the normalized last word, and `""` for a one-letter or empty author.
+1. `stock.test.ts`: `authorKey` returns the normalized last word, and `""` for a one-letter or empty author. `authorSearchWord` keeps an inner geresh, trims leading and trailing quotes or gereshes, and returns `""` under 2 letters.
 2. `where-to-get.test.ts`: the search URL has `mode=advanced`, `limit=20`, and a `q` built as above (decode it and compare). A title containing `,` or `;` is sanitized. With no author, `q` has no creator clause. Still exactly 2 fetches on a cold token and 1 on a warm token.
 3. Planner decision (2026-12-28): `tests/functions/where-to-get.test.ts` currently asserts `calls[1].url.includes("q=any%2Ccontains%2C")` (around line 217). That assertion pins the free-text query this task replaces, which is the bug itself. Update **only that assertion** so it checks the new field query (`q` starting with `title,contains,` and `mode=advanced`). All other existing tests pass unedited. If any *other* test asserts the old query, STOP and report.
 
