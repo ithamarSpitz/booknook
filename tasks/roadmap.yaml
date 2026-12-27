@@ -2383,3 +2383,10 @@ sprints:
         file: tasks/sprint-101-where-to-get/02-where-client.md
         stage: 1
         depends_on: []
+  S102-stock-null-holdings:
+    name: where-to-get - a record with null holdings is not a malformed response
+    tasks:
+      S102-T1:
+        file: tasks/sprint-102-stock-null-holdings/01-null-holdings.md
+        stage: 1
+        depends_on: []
