@@ -43,4 +43,5 @@ const html = readFileSync(indexPath, "utf8").replace(
   (_m, attr, path) => `${attr}="${stamp(path)}"`,
 );
 writeFileSync(indexPath, html);
+writeFileSync(join(out, "version.json"), JSON.stringify({ version }));
 console.log(`Built ${out} at version ${version}`);
