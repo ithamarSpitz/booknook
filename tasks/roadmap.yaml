@@ -2320,3 +2320,10 @@ sprints:
         file: tasks/sprint-94-fix-listen/01-fix-listen.md
         stage: 1
         depends_on: []
+  S95-fix-proposal-answered:
+    name: Fix page - a reporter comment after a proposal answers it (status commented, buttons hidden until a newer proposal)
+    tasks:
+      S95-T1:
+        file: tasks/sprint-95-fix-proposal-answered/01-proposal-answered.md
+        stage: 1
+        depends_on: []
