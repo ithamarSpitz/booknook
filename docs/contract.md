@@ -255,6 +255,8 @@ Every message has a non-empty body, an `image_path` or `image_paths`. Readers sh
 
 Both tables are published to `supabase_realtime` (migration `20261227000100`). RLS still applies to subscribers, so a reader receives only their own rows; the service role sees all.
 
+Migration `20261227000500` also publishes `shelves`, `shelf_books`, `profiles` and `recommendations`, so six tables are published in total: `fix_reports`, `fix_messages`, `shelves`, `shelf_books`, `profiles`, `recommendations`. Clients subscribe with `filter: user_id=eq.<uid>` where the table has a `user_id` column, and `id=eq.<uid>` for `profiles`. RLS, policies, grants, columns and replica identity are unchanged.
+
 ### Fix report RPCs, storage, and route
 
 | RPC | Typed arguments | Behavior |
