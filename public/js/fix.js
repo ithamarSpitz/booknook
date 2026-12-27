@@ -79,6 +79,11 @@ export function waitingCount(reports) {
   return n;
 }
 
+/** True when the scroller is within `slack` px of its end. */
+export function isNearBottom({ scrollTop, clientHeight, scrollHeight }, slack = 120) {
+  return scrollHeight - (scrollTop + clientHeight) <= slack;
+}
+
 export const statusLabel = (status) => STATUS_LABELS[status] ?? "";
 export const canApprove = (report) => report?.status === "proposed";
 
@@ -160,6 +165,87 @@ export async function mount(root, ctx) {
   /** @type {{ urls: string[], i: number } | null} */ let viewer = null;
   const keyTarget = typeof document !== "undefined" ? document : null;
 
+  // Scroll handling: the window scrolls the thread on this screen.
+  let pinned = false; // follow the bottom (image loads re-pin only while true)
+  let autoScrolling = false; // a smooth scroll of ours is in flight
+  let chipShown = false;
+  let scrollBound = false;
+  /** @type {{ img: any, fn: () => void }[]} */ let imgWatches = [];
+  const getWin = () => (typeof window !== "undefined" && typeof document !== "undefined" && document.documentElement ? window : null);
+  const metrics = () => {
+    const w = getWin();
+    return w ? { scrollTop: w.scrollY, clientHeight: w.innerHeight, scrollHeight: document.documentElement.scrollHeight } : null;
+  };
+  const nearBottom = () => {
+    const m = metrics();
+    return !m || isNearBottom(m);
+  };
+  const chipEl = () => inner.querySelector?.(".fix-new-chip") ?? null;
+  function setChip(on) {
+    chipShown = on;
+    const el = chipEl();
+    if (el) el.hidden = !on;
+  }
+  function scrollToBottom(smooth = false) {
+    const w = getWin();
+    if (!w) return;
+    pinned = true;
+    setChip(false);
+    const top = document.documentElement.scrollHeight;
+    if (w.scrollY + w.innerHeight >= top) return; // already at the very end
+    const calm = typeof w.matchMedia === "function" && !w.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (smooth && calm) {
+      autoScrolling = true;
+      w.scrollTo({ top, behavior: "smooth" });
+    } else {
+      w.scrollTo(0, top);
+    }
+  }
+  function onScroll() {
+    if (!current) return;
+    if (nearBottom()) {
+      autoScrolling = false;
+      pinned = true;
+      if (chipShown) setChip(false);
+    } else if (!autoScrolling) {
+      pinned = false;
+    }
+  }
+  function unwatchImages() {
+    for (const { img, fn } of imgWatches) {
+      img.removeEventListener?.("load", fn);
+      img.removeEventListener?.("error", fn);
+    }
+    imgWatches = [];
+  }
+  /** Call after every chat render: re-pins to the bottom when pending images finish loading. */
+  function watchChat() {
+    unwatchImages();
+    if (!scrollBound) {
+      getWin()?.addEventListener?.("scroll", onScroll, { passive: true });
+      scrollBound = true;
+    }
+    const imgs = inner.querySelectorAll?.(".fix-thread img") ?? [];
+    for (const img of Array.from(imgs)) {
+      if (img.complete) continue;
+      const fn = () => {
+        if (alive && current && pinned) scrollToBottom(false);
+      };
+      img.addEventListener?.("load", fn);
+      img.addEventListener?.("error", fn);
+      imgWatches.push({ img, fn });
+    }
+  }
+  /** Leaving the chat: drop listeners and the chip. */
+  function leaveChat() {
+    unwatchImages();
+    if (scrollBound) getWin()?.removeEventListener?.("scroll", onScroll);
+    scrollBound = false;
+    pinned = false;
+    autoScrolling = false;
+    chipShown = false;
+  }
+
   async function userId() {
     const session = await ctx.api.getSession?.();
     const id = session?.user?.id;
@@ -235,6 +321,7 @@ export async function mount(root, ctx) {
 
   function renderList() {
     current = null;
+    leaveChat();
     const rows = reports.map((r) => `
       <li><button type="button" class="fix-row" data-act="open" data-id="${escapeHtml(r.id)}">
         <span class="fix-row-title">${escapeHtml(r.title)}</span>
@@ -252,6 +339,7 @@ export async function mount(root, ctx) {
   }
 
   function renderForm() {
+    leaveChat();
     inner.innerHTML = `
       <div class="fix-wrap">
         <div class="fix-head">
@@ -313,8 +401,10 @@ export async function mount(root, ctx) {
           ${IMAGE_INPUT}
           <button type="button" class="fix-primary" data-act="send">שליחה</button>
         </div>
+        <button type="button" class="fix-new-chip" data-act="new-chip"${chipShown ? "" : " hidden"}>הודעה חדשה ↓</button>
         <div class="fix-viewer" role="dialog" aria-modal="true"${viewer ? "" : " hidden"}>${viewerHtml()}</div>
       </div>`;
+    watchChat();
   }
 
   async function loadMessages() {
@@ -349,7 +439,9 @@ export async function mount(root, ctx) {
       fail(err, "לא הצלחנו לטעון את השיחה");
     }
     if (!alive) return;
+    chipShown = false;
     renderChat();
+    scrollToBottom(false);
     try {
       const { error } = await client().rpc(RPCS.MARK_FIX_REPORT_SEEN.name, { p_report_id: id });
       if (error) throw error;
@@ -412,7 +504,10 @@ export async function mount(root, ctx) {
     const fresh = reports.find((r) => r.id === id);
     if (fresh) current = fresh;
     await loadMessages();
-    if (alive) renderChat();
+    if (alive) {
+      renderChat();
+      scrollToBottom(true);
+    }
   }
 
   /** Reload whatever view is showing without disturbing a form or composer. */
@@ -422,6 +517,7 @@ export async function mount(root, ctx) {
       const id = current.id;
       const lastOp = (list) => list.filter((m) => m.author === "operator").length;
       const opBefore = lastOp(messages);
+      const idsBefore = new Set(messages.map((m) => m.id));
       await loadReports();
       const fresh = reports.find((r) => r.id === id);
       if (!fresh || !alive || !current || current.id !== id) return;
@@ -441,8 +537,9 @@ export async function mount(root, ctx) {
         start: ta?.selectionStart,
         end: ta?.selectionEnd,
       };
-      const win = typeof window !== "undefined" && typeof document !== "undefined" && document.documentElement ? window : null;
-      const atBottom = !win || win.innerHeight + win.scrollY >= document.documentElement.scrollHeight - 40;
+      const win = getWin();
+      const atBottom = nearBottom();
+      const gotNew = messages.some((m) => !idsBefore.has(m.id));
       renderChat();
       const ta2 = field("message");
       if (ta2) {
@@ -461,7 +558,8 @@ export async function mount(root, ctx) {
           syncFileLabel(inner, draft.files);
         } catch { /* ignore */ }
       }
-      if (win && atBottom) win.scrollTo(0, document.documentElement.scrollHeight);
+      if (win && atBottom) scrollToBottom(gotNew);
+      else if (gotNew) setChip(true);
       if (lastOp(messages) > opBefore) {
         try {
           const { error } = await client().rpc(RPCS.MARK_FIX_REPORT_SEEN.name, { p_report_id: id });
@@ -512,6 +610,7 @@ export async function mount(root, ctx) {
       viewer = { urls: list, i };
       syncViewer();
     },
+    "new-chip": async () => scrollToBottom(true),
     "viewer-close": async () => {
       viewer = null;
       syncViewer();
@@ -560,6 +659,7 @@ export async function mount(root, ctx) {
 
   const cleanup = () => {
     alive = false;
+    leaveChat();
     inner.removeEventListener?.("click", onClick);
     inner.removeEventListener?.("change", onChange);
     keyTarget?.removeEventListener("keydown", onKey);

@@ -125,3 +125,12 @@
   .fix-msg { max-width: 92%; }
   .fix-kinds { flex-direction: column; gap: 8px; }
 }
+
+.fix-new-chip {
+  position: fixed; inset-inline: 0; margin-inline: auto; width: max-content;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 20;
+  border: 0; border-radius: 999px; padding: 10px 18px; min-height: 44px;
+  background: var(--accent, #b3541e); color: #fff; font: 700 15px/1.2 "Assistant", sans-serif;
+  box-shadow: 0 4px 14px rgba(58, 42, 24, .3); cursor: pointer;
+}
+.fix-new-chip[hidden] { display: none; }
