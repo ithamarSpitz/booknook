@@ -5,6 +5,12 @@ import {
   inStockCodes,
   placesFor,
 } from "../_shared/stock.ts";
+import { lookupEvrit, STOCK_USER_AGENT } from "../_shared/evrit.ts";
+import {
+  GOLDMUND_CATALOG_URL,
+  goldmundPlaces,
+  parseGoldmundCatalog,
+} from "../_shared/goldmund.ts";
 import type {
   StockPlace,
   WhereToGetRequest,
@@ -22,20 +28,25 @@ import {
 const HOST = "https://tlv-libraries.primo.exlibrisgroup.com";
 const INSTITUTION = "972SZA_INST";
 const VIEW = "972SZA_INST:972SZA";
-const USER_AGENT =
-  "BookNook/1.0 (personal reading app; on-demand availability lookup)";
+const USER_AGENT = STOCK_USER_AGENT;
 const OK_TTL_MS = 6 * 60 * 60 * 1000;
+const EVRIT_OK_TTL_MS = 24 * 60 * 60 * 1000;
 const UNKNOWN_TTL_MS = 10 * 60 * 1000;
+const CATALOG_TTL_MS = 24 * 60 * 60 * 1000;
 const TOKEN_TTL_MS = 30 * 60 * 1000;
 const LOOKUP_TIMEOUT_MS = 3000;
+const CATALOG_TIMEOUT_MS = 8000;
 
 type Book = { title: string; author: string | null };
 type LookupResult = Pick<WhereToGetResponse, "status" | "places">;
+type StockSource = WhereToGetResponse["source"];
 type Fetcher = typeof fetch;
 type Database = ReturnType<typeof serviceClient>;
+type CatalogItems = Array<[string, string]>;
 
 const tokenCache = new WeakMap<Fetcher, { token: string; expiresAt: number }>();
 let lastCleanupAt = Number.NEGATIVE_INFINITY;
+let goldmundMemory: { fetchedAt: string; items: CatalogItems } | null = null;
 
 async function timedFetch(
   fetcher: Fetcher,
@@ -265,6 +276,10 @@ type FunctionDeps = {
   serviceClient: () => Database;
   fetch: Fetcher;
   lookup?: (book: Book) => Promise<LookupResult>;
+  lookupEvrit?: (book: Book) => Promise<{
+    status: "ok" | "unknown";
+    url: string | null;
+  }>;
   now: () => number;
   lookupTimeoutMs: number;
 };
@@ -280,8 +295,12 @@ const defaults: FunctionDeps = {
 function result(
   status: "ok" | "unknown",
   places: StockPlace[],
+  source: StockSource = "tlv-libraries",
+  url?: string | null,
 ): WhereToGetResponse {
-  return { source: "tlv-libraries", status, places };
+  return url === undefined
+    ? { source, status, places }
+    : { source, status, places, url };
 }
 
 function failDb(error: { message?: string } | null): void {
@@ -304,6 +323,81 @@ async function cleanupOldLookups(
   }
 }
 
+async function fetchCatalog(
+  fetcher: Fetcher,
+  timeoutMs: number,
+): Promise<CatalogItems | null> {
+  const deadlineAt = performance.now() + timeoutMs;
+  try {
+    const response = await timedFetch(
+      fetcher,
+      GOLDMUND_CATALOG_URL,
+      { headers: { "User-Agent": USER_AGENT } },
+      timeoutMs,
+    );
+    return parseGoldmundCatalog(await responseJson(response, deadlineAt));
+  } catch {
+    return null;
+  }
+}
+
+async function catalogItems(
+  db: Database,
+  fetcher: Fetcher,
+  timestamp: number,
+): Promise<CatalogItems | null> {
+  const metadataQuery = await db.from("store_catalogs")
+    .select("fetched_at")
+    .eq("source", "goldmund")
+    .maybeSingle();
+  failDb(metadataQuery.error);
+  const metadata = metadataQuery.data as { fetched_at: string | null } | null;
+  let fetchedAt = metadata?.fetched_at ?? null;
+  let items: CatalogItems = [];
+
+  if (fetchedAt && goldmundMemory?.fetchedAt === fetchedAt) {
+    items = goldmundMemory.items;
+  } else if (metadata) {
+    const catalogQuery = await db.from("store_catalogs")
+      .select("items,fetched_at")
+      .eq("source", "goldmund")
+      .maybeSingle();
+    failDb(catalogQuery.error);
+    const row = catalogQuery.data as {
+      items: unknown;
+      fetched_at: string | null;
+    } | null;
+    fetchedAt = row?.fetched_at ?? null;
+    if (Array.isArray(row?.items)) items = row.items as CatalogItems;
+    if (fetchedAt) goldmundMemory = { fetchedAt, items };
+  }
+
+  const stale = !fetchedAt ||
+    timestamp - new Date(fetchedAt).getTime() >= CATALOG_TTL_MS;
+  if (items.length === 0 || stale) {
+    const claim = await db.rpc("claim_store_catalog_refresh", {
+      p_source: "goldmund",
+    });
+    failDb(claim.error);
+    if (claim.data === true) {
+      const refreshed = await fetchCatalog(fetcher, CATALOG_TIMEOUT_MS);
+      if (refreshed) {
+        const refreshedAt = new Date(timestamp).toISOString();
+        const write = await db.from("store_catalogs").upsert({
+          source: "goldmund",
+          items: refreshed,
+          fetched_at: refreshedAt,
+        });
+        if (!write.error) {
+          items = refreshed;
+          goldmundMemory = { fetchedAt: refreshedAt, items };
+        }
+      }
+    }
+  }
+  return items.length ? items : null;
+}
+
 export function createHandler(overrides: Partial<FunctionDeps> = {}) {
   const deps = { ...defaults, ...overrides };
   return async (req: Request): Promise<Response> => {
@@ -315,6 +409,14 @@ export function createHandler(overrides: Partial<FunctionDeps> = {}) {
       if (!Number.isSafeInteger(input?.simania_id) || input.simania_id === 0) {
         throw new HttpError(400, "A valid Simania ID is required.");
       }
+      const source = input.source ?? "tlv-libraries";
+      if (
+        !(["tlv-libraries", "goldmund", "evrit"] as const).includes(
+          source as StockSource,
+        )
+      ) {
+        throw new HttpError(400, "Unknown availability source.");
+      }
 
       const timestamp = deps.now();
       const db = deps.serviceClient();
@@ -325,23 +427,48 @@ export function createHandler(overrides: Partial<FunctionDeps> = {}) {
         .maybeSingle();
       failDb(editionQuery.error);
       const edition = editionQuery.data as Book | null;
-      if (!edition?.title) return json(result("unknown", []));
+      if (!edition?.title) {
+        return json(
+          result("unknown", [], source, source === "evrit" ? null : undefined),
+        );
+      }
 
-      const cacheKey = `tlv:${input.simania_id}`;
+      if (source === "goldmund") {
+        const items = await catalogItems(db, deps.fetch, timestamp);
+        return json(result(
+          items ? "ok" : "unknown",
+          items ? goldmundPlaces(items, edition) : [],
+          "goldmund",
+        ));
+      }
+
+      const cacheKey = `${
+        source === "evrit" ? "evrit" : "tlv"
+      }:${input.simania_id}`;
       const cacheQuery = await db.from("stock_cache")
-        .select("status,places,fetched_at")
+        .select("status,places,url,fetched_at")
         .eq("key", cacheKey)
         .maybeSingle();
       failDb(cacheQuery.error);
       const cached = cacheQuery.data as {
         status: "ok" | "unknown";
         places: StockPlace[];
+        url?: string | null;
         fetched_at: string;
       } | null;
       if (cached && Array.isArray(cached.places)) {
         const age = timestamp - new Date(cached.fetched_at).getTime();
-        const ttl = cached.status === "ok" ? OK_TTL_MS : UNKNOWN_TTL_MS;
-        if (age < ttl) return json(result(cached.status, cached.places));
+        const ttl = cached.status === "ok"
+          ? (source === "evrit" ? EVRIT_OK_TTL_MS : OK_TTL_MS)
+          : UNKNOWN_TTL_MS;
+        if (age < ttl) {
+          return json(result(
+            cached.status,
+            cached.places,
+            source,
+            source === "evrit" ? cached.url ?? null : undefined,
+          ));
+        }
       }
 
       const admission = await db.rpc("acquire_stock_lookup", {
@@ -349,7 +476,32 @@ export function createHandler(overrides: Partial<FunctionDeps> = {}) {
       });
       failDb(admission.error);
       if (admission.data !== true) {
-        return json(result("unknown", []));
+        return json(
+          result("unknown", [], source, source === "evrit" ? null : undefined),
+        );
+      }
+
+      if (source === "evrit") {
+        let evritResult: { status: "ok" | "unknown"; url: string | null };
+        try {
+          evritResult = deps.lookupEvrit
+            ? await deps.lookupEvrit(edition)
+            : await lookupEvrit(edition, deps.fetch, deps.lookupTimeoutMs);
+        } catch {
+          evritResult = { status: "unknown", url: null };
+        }
+        try {
+          await db.from("stock_cache").upsert({
+            key: cacheKey,
+            status: evritResult.status,
+            places: [],
+            url: evritResult.url,
+            fetched_at: new Date(timestamp).toISOString(),
+          });
+        } catch {
+          // The resolved product remains useful when caching fails.
+        }
+        return json(result(evritResult.status, [], "evrit", evritResult.url));
       }
       let lookupResult: LookupResult;
       try {
