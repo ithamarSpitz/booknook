@@ -129,3 +129,56 @@ Deno.test("lookupBooksefer returns unknown for HTTP, fetch, and page failures", 
     places: [],
   });
 });
+
+Deno.test("lookupBooksefer strips trailing edition labels in parentheses or brackets", async () => {
+  for (
+    const title of [
+      "מגדלור חצות (מהדורת 1999)",
+      "מגדלור חצות [כריכה רכה]",
+    ]
+  ) {
+    let requestedUrl = "";
+    const fetcher: typeof fetch = (url) => {
+      requestedUrl = String(url);
+      return Promise.resolve(
+        new Response(searchPage(
+          result("501", "מגדלור חצות נעמה דמיונית יד שנייה במלאי 1"),
+        )),
+      );
+    };
+
+    const response = await lookupBooksefer(
+      { title, author: "נעמה דמיונית" },
+      fetcher,
+    );
+    const q = new URL(requestedUrl).searchParams.get("q") ?? "";
+    assertEquals(q.includes("מגדלור חצות"), true);
+    assertEquals(q.includes("מהדורת"), false);
+    assertEquals(q.includes("כריכה"), false);
+    assertEquals(response.status, "ok");
+    assertEquals(response.places.length, 1);
+  }
+});
+
+Deno.test("lookupBooksefer keeps plain titles without edition labels", async () => {
+  let requestedUrl = "";
+  const fetcher: typeof fetch = (url) => {
+    requestedUrl = String(url);
+    return Promise.resolve(
+      new Response(searchPage(
+        result("502", "מגדלור חצות נעמה דמיונית במלאי 1"),
+      )),
+    );
+  };
+
+  const response = await lookupBooksefer(
+    { title: "מגדלור חצות", author: "נעמה דמיונית" },
+    fetcher,
+  );
+  assertEquals(
+    new URL(requestedUrl).searchParams.get("q"),
+    "מגדלור חצות",
+  );
+  assertEquals(response.status, "ok");
+  assertEquals(response.places.length, 1);
+});
