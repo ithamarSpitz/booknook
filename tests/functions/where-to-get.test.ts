@@ -28,6 +28,7 @@ type State = {
   claimResult: boolean;
   claimCalls: number;
   admissionCalls: number;
+  requests: Array<Record<string, unknown>>;
 };
 
 class Query {
@@ -53,6 +54,17 @@ class Query {
   }
   lt(column: string, value: unknown) {
     this.#filters.push(["lt", column, value]);
+    return this;
+  }
+  is(column: string, value: unknown) {
+    this.#filters.push(["is", column, value]);
+    return this;
+  }
+  gt(column: string, value: unknown) {
+    this.#filters.push(["gt", column, value]);
+    return this;
+  }
+  limit(_count: number) {
     return this;
   }
   delete() {
@@ -81,6 +93,8 @@ class Query {
   #matches(row: Record<string, unknown>) {
     return this.#filters.every(([operator, column, value]) => {
       if (operator === "eq") return row[column] === value;
+      if (operator === "is") return (row[column] ?? null) === value;
+      if (operator === "gt") return String(row[column]) > String(value);
       if (operator === "gte") return String(row[column]) >= String(value);
       return String(row[column]) < String(value);
     });
@@ -101,6 +115,25 @@ class Query {
       const key = this.#filters.find((filter) => filter[1] === "key")
         ?.[2] as string;
       return { data: this.state.cache.get(key) ?? null, error: null };
+    }
+    if (this.table === "stock_requests") {
+      if (this.#mode === "insert") {
+        this.state.requests.push({
+          ...this.#value,
+          requested_at: new Date(currentTime).toISOString(),
+        });
+        return { data: null, error: null };
+      }
+      if (this.#mode === "delete") {
+        this.state.requests = this.state.requests.filter((row) =>
+          !this.#matches(row)
+        );
+        return { data: null, error: null };
+      }
+      return {
+        data: this.state.requests.filter((row) => this.#matches(row)),
+        error: null,
+      };
     }
     if (this.table === "store_catalogs") {
       if (this.#mode === "upsert") {
@@ -150,6 +183,7 @@ function state(ids = [101]): State {
     claimResult: false,
     claimCalls: 0,
     admissionCalls: 0,
+    requests: [],
   };
 }
 
@@ -939,4 +973,118 @@ Deno.test("where-to-get returns unknown when Goldmund refresh fails without old 
     places: [],
   });
   assertEquals(value.admissionCalls, 0);
+});
+
+function queuedHandler(value: State) {
+  return createHandler({
+    requireUser: async () => "user-one",
+    serviceClient: () => database(value) as never,
+    fetch: (async () => {
+      throw new Error("the function must not call the catalogs");
+    }) as typeof fetch,
+    now: () => currentTime,
+  });
+}
+
+function openRequest(key: string, ageMs: number) {
+  return {
+    key,
+    requested_at: new Date(currentTime - ageMs).toISOString(),
+  };
+}
+
+Deno.test("where-to-get serves a queued source from cache without insert or admission", async () => {
+  currentTime = Date.parse("2026-12-28T16:00:00Z");
+  const value = state();
+  value.cache.set("haifa:101", {
+    key: "haifa:101",
+    status: "ok",
+    places: [],
+    fetched_at: new Date(currentTime - 60_000).toISOString(),
+  });
+  const response = await queuedHandler(value)(request(101, "haifa-libraries"));
+  assertEquals(await response.json(), {
+    source: "haifa-libraries",
+    status: "ok",
+    places: [],
+  });
+  assertEquals(value.requests.length, 0);
+  assertEquals(value.admissionCalls, 0);
+});
+
+Deno.test("where-to-get answers pending for a recent open request without admission", async () => {
+  currentTime = Date.parse("2026-12-28T16:00:00Z");
+  const value = state();
+  value.requests.push(openRequest("haifa:101", 60_000));
+  const response = await queuedHandler(value)(request(101, "haifa-libraries"));
+  assertEquals((await response.json()).status, "pending");
+  assertEquals(value.requests.length, 1);
+  assertEquals(value.admissionCalls, 0);
+});
+
+Deno.test("where-to-get queues a miss after admission", async () => {
+  currentTime = Date.parse("2026-12-28T16:00:00Z");
+  const value = state();
+  const response = await queuedHandler(value)(request(101, "haifa-libraries"));
+  assertEquals(await response.json(), {
+    source: "haifa-libraries",
+    status: "pending",
+    places: [],
+  });
+  assertEquals(value.admissionCalls, 1);
+  assertEquals(value.requests, [{
+    key: "haifa:101",
+    source: "haifa-libraries",
+    simania_id: 101,
+    title: "ספר לדוגמה 101",
+    author: "נועה בדויה",
+    requested_at: new Date(currentTime).toISOString(),
+  }]);
+  assertEquals(value.cacheWrites, 0);
+});
+
+Deno.test("where-to-get queues nothing when admission is rejected", async () => {
+  currentTime = Date.parse("2026-12-28T16:00:00Z");
+  const value = state();
+  value.lookups = Array.from({ length: 20 }, () => ({
+    user_id: "user-one",
+    at: new Date(currentTime).toISOString(),
+  }));
+  const response = await queuedHandler(value)(request(101, "haifa-libraries"));
+  assertEquals((await response.json()).status, "unknown");
+  assertEquals(value.requests.length, 0);
+  assertEquals(value.cacheWrites, 0);
+});
+
+Deno.test("where-to-get queues again when the open request is older than two minutes", async () => {
+  currentTime = Date.parse("2026-12-28T16:00:00Z");
+  const value = state();
+  value.requests.push(openRequest("haifa:101", 3 * 60_000));
+  const response = await queuedHandler(value)(request(101, "haifa-libraries"));
+  assertEquals((await response.json()).status, "pending");
+  assertEquals(value.requests.length, 2);
+  assertEquals(value.admissionCalls, 1);
+});
+
+Deno.test("where-to-get queues Tirat under its own key", async () => {
+  currentTime = Date.parse("2026-12-28T16:00:00Z");
+  const value = state();
+  value.requests.push(openRequest("haifa:101", 60_000));
+  const response = await queuedHandler(value)(request(101, "tirat-library"));
+  assertEquals((await response.json()).source, "tirat-library");
+  assertEquals(value.requests[1].key, "tirat:101");
+});
+
+Deno.test("where-to-get queues nothing for the default source", async () => {
+  currentTime = Date.parse("2026-12-28T16:00:00Z");
+  const value = state();
+  const response = await createHandler({
+    requireUser: async () => "user-one",
+    serviceClient: () => database(value) as never,
+    lookup: async () => ({ status: "ok", places: [] }),
+    now: () => currentTime,
+  })(request());
+  assertEquals((await response.json()).source, "tlv-libraries");
+  assertEquals(value.requests.length, 0);
+  assertEquals(value.cacheWrites, 1);
 });
