@@ -616,6 +616,30 @@ Deno.test("where-to-get searches by title and creator fields in advanced mode", 
   assertEquals(search.get("limit"), "20");
 });
 
+Deno.test("where-to-get removes edition tags from the encoded Primo title query", async () => {
+  const book = {
+    title: "כותרת בדויה [מהדורת 1999]",
+    author: "נועה בדויה (בדוייה)",
+  };
+  const urls: string[] = [];
+  let calls = 0;
+  const fetcher = (async (input: string | URL | Request) => {
+    urls.push(String(input));
+    calls++;
+    return calls === 1
+      ? Response.json("synthetic-jwt")
+      : Response.json({ docs: [] });
+  }) as typeof fetch;
+
+  await lookupTlvLibraries(book, fetcher);
+
+  const url = urls[1];
+  assert(url.includes("title%2Ccontains%2C"));
+  assert(url.includes(encodeURIComponent("כותרת בדויה").replace("%20", "+")));
+  assertEquals(url.includes("%5B"), false);
+  assertEquals(url.includes(encodeURIComponent("מהדורת")), false);
+});
+
 Deno.test("where-to-get keeps an inner geresh in the creator clause", async () => {
   const search = await searchParamsFor({
     title: "ספר לדוגמה",

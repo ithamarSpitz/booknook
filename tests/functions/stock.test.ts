@@ -2,6 +2,7 @@ import { assert, assertEquals } from "jsr:@std/assert@1";
 import {
   authorKey,
   authorSearchWord,
+  bookTitleForSearch,
   inStockCodes,
   matchesBook,
   normTitle,
@@ -23,6 +24,18 @@ Deno.test("normTitle removes Hebrew points, subtitle, and statement", () => {
   assertEquals(normTitle("ספר לדוגמה / הצהרת אחריות"), "ספר לדוגמה");
 });
 
+Deno.test("bookTitleForSearch removes edition tags but preserves volume markers", () => {
+  assertEquals(
+    bookTitleForSearch("כותרת בדויה [מהדורת 1999]"),
+    "כותרת בדויה",
+  );
+  assertEquals(bookTitleForSearch("כותרת בדויה"), "כותרת בדויה");
+  assertEquals(
+    bookTitleForSearch("כותרת בדויה (כרך ב)"),
+    "כותרת בדויה (כרך ב)",
+  );
+});
+
 Deno.test("matchesBook requires the exact normalized title and matching author", () => {
   const book = { title: "ספר לדוגמה", author: "נועה בדויה" };
   assert(matchesBook(doc("ספר לדוגמה", "בדויה, נועה"), book));
@@ -30,6 +43,22 @@ Deno.test("matchesBook requires the exact normalized title and matching author",
   assertEquals(matchesBook(doc("תרגום שונה", "בדויה, נועה"), book), false);
   assertEquals(
     matchesBook(doc("ספר לדוגמה", "12"), { ...book, author: "נועה 12" }),
+    false,
+  );
+});
+
+Deno.test("matchesBook ignores book metadata tags but distinguishes volumes", () => {
+  assert(
+    matchesBook(doc("כותרת בדויה / נועה בדויה", "בדויה, נועה"), {
+      title: "כותרת בדויה [מהדורת 1999]",
+      author: "נועה בדויה (בדוייה)",
+    }),
+  );
+  assertEquals(
+    matchesBook(doc("כותרת בדויה (כרך ב)", "בדויה, נועה"), {
+      title: "כותרת בדויה (כרך א)",
+      author: "נועה בדויה",
+    }),
     false,
   );
 });
@@ -130,6 +159,7 @@ Deno.test("matchesBook checks each credit separately and tolerates absent credit
 });
 
 Deno.test("authorKey returns the normalized last word with two letters or more", () => {
+  assertEquals(authorKey("נועה בדויה (בדוייה)"), "בדויה");
   assertEquals(authorKey("נועה בְּדוּיָה."), "בדויה");
   assertEquals(authorKey("Nobody MADEUP"), "madeup");
   assertEquals(authorKey("נועה ב"), "");
@@ -138,6 +168,7 @@ Deno.test("authorKey returns the normalized last word with two letters or more",
 });
 
 Deno.test("authorSearchWord keeps an inner geresh and trims outer quotes", () => {
+  assertEquals(authorSearchWord("נועה בדויה (בדוייה)"), "בדויה");
   assertEquals(authorSearchWord("נועה ג'דויה"), "ג'דויה");
   assertEquals(authorSearchWord("נועה צ׳דויה"), "צ׳דויה");
   assertEquals(authorSearchWord('נועה "בְּדוּיָה"'), "בדויה");
