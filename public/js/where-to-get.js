@@ -364,7 +364,7 @@ export function createWhereToGet(sectionEl, {
       const places = states.flatMap((state) => state.places);
       if (placesInRange(places, from, radius).length) {
         renderPlaces(list, places, from, radius);
-        appendSkeletons(list, states.filter((state) => state.pending && !state.settled).length);
+        appendSkeletons(list, states.filter((state) => !state.settled).length);
       } else if (states.every((state) => state.settled)) {
         const allValidated = states.every((state) => state.validated);
         renderEmpty(book, allValidated ? emptyText(radius) : notCheckedNowText());
