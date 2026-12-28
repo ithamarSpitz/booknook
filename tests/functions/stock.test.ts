@@ -91,6 +91,20 @@ Deno.test("placesFor preserves table order, skips unknown codes, and table data 
   }
 });
 
+Deno.test("the central library pin is within 100 metres of its verified location", () => {
+  const branch = TLV_LIBRARIES.find((place) => place.code === "SZ");
+  assert(branch);
+  const expected = { lat: 32.0765605, lng: 34.7864209 };
+  const radians = (degrees: number) => degrees * Math.PI / 180;
+  const dLat = radians(branch.lat - expected.lat);
+  const dLng = radians(branch.lng - expected.lng);
+  const a = Math.sin(dLat / 2) ** 2
+    + Math.cos(radians(expected.lat)) * Math.cos(radians(branch.lat))
+      * Math.sin(dLng / 2) ** 2;
+  const metres = 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  assert(metres < 100);
+});
+
 Deno.test("matchesBook checks each credit separately and tolerates absent credit fields", () => {
   const book = { title: "ספר לדוגמה", author: "נועה בדויה" };
   const credited = {

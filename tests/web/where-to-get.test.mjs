@@ -5,6 +5,9 @@ import {
   createWhereToGet,
   distanceKm,
   formatDistance,
+  onlineLinks,
+  searchAuthor,
+  searchTitle,
   sortByDistance,
 } from "../../public/js/where-to-get.js";
 
@@ -155,14 +158,42 @@ describe("where-to-get", () => {
     let calls = 0;
     controller(section, async () => { calls += 1; }).show(book({ simania_id: -Number(true) }));
 
-    const query = encodeURIComponent("כותרת בדיקה מחבר בדיקה");
+    const titleQuery = encodeURIComponent("כותרת בדיקה");
+    const titleAndAuthorQuery = encodeURIComponent("כותרת בדיקה מחבר בדיקה");
     const links = online.querySelectorAll("[data-online]");
-    assert.equal(links[0].href, `https://www.steimatzky.co.il/catalogsearch/result/?q=${query}`);
-    assert.equal(links[1].href, `https://www.booknet.co.il/%D7%97%D7%99%D7%A4%D7%95%D7%A9?q=${query}`);
-    assert.equal(links[2].href, `https://www.e-vrit.co.il/search?q=${query}`);
+    assert.equal(links[0].href, `https://www.steimatzky.co.il/catalogsearch/result/?q=${titleAndAuthorQuery}`);
+    assert.equal(links[1].href, `https://www.booknet.co.il/%D7%97%D7%99%D7%A4%D7%95%D7%A9?q=${titleQuery}`);
+    assert.equal(links[2].href, `https://www.e-vrit.co.il/?search=${titleQuery}`);
     assert.equal(simania.hidden, true);
     assert.equal(list.querySelector(".where-empty").textContent, `↑${EMPTY_TEXT}`);
     assert.equal(calls, 0);
+  });
+
+  it("cleans noisy title and author text for search", () => {
+    assert.equal(
+      searchTitle("  אגדה בדויה [מהדורה חדשה] (כרך ראשון) : כותרת משנה   "),
+      "אגדה בדויה",
+    );
+    assert.equal(searchAuthor("  רינה בדויה (ר. בדויה)  "), "רינה בדויה");
+    assert.equal(searchAuthor(null), "");
+  });
+
+  it("uses clean store-specific queries for a made-up book", () => {
+    const links = onlineLinks(book({
+      title: "אגדה בדויה [מהדורה חדשה]",
+      author: "רינה בדויה (ר. בדויה)",
+    }));
+    const titleQuery = encodeURIComponent("אגדה בדויה");
+    const combinedQuery = encodeURIComponent("אגדה בדויה רינה בדויה");
+    assert.equal(
+      links.steimatzky,
+      `https://www.steimatzky.co.il/catalogsearch/result/?q=${combinedQuery}`,
+    );
+    assert.equal(
+      links.booknet,
+      `https://www.booknet.co.il/%D7%97%D7%99%D7%A4%D7%95%D7%A9?q=${titleQuery}`,
+    );
+    assert.equal(links.evrit, `https://www.e-vrit.co.il/?search=${titleQuery}`);
   });
 
   it("shows two skeleton cards before starting the lookup in a macrotask", async () => {
@@ -301,6 +332,17 @@ describe("where-to-get", () => {
       assert.ok(link.querySelector("svg"));
       assert.equal(link.textContent, "");
     }
+  });
+
+  it("navigates to the place name and address", async () => {
+    const { section, list } = fixture();
+    const destination = place("ספרייה בדויה", { address: "רחוב דמיוני 7" });
+    controller(section, async () => ok([destination])).show(book());
+    await delay();
+
+    const href = list.querySelector('[aria-label="ניווט"]').href;
+    const url = new URL(href);
+    assert.equal(url.searchParams.get("destination"), "ספרייה בדויה, רחוב דמיוני 7");
   });
 
   it("gives each skeleton card three round icon placeholders", async () => {
