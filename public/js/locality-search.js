@@ -21,8 +21,9 @@ export function skeleton(value) {
     .trim();
 }
 
+// The query starts at a word boundary and may span several words.
 function startsInWord(value, query) {
-  return value.split(" ").some((word) => word.startsWith(query));
+  return ` ${value}`.includes(` ${query}`);
 }
 
 function matchTier(name, query, querySkeleton) {
@@ -30,9 +31,10 @@ function matchTier(name, query, querySkeleton) {
   if (basic === query) return 0;
   if (basic.startsWith(query)) return 1;
   if (startsInWord(basic, query)) return 2;
+  if (!querySkeleton) return null;
   const nameSkeleton = skeleton(basic);
   if (nameSkeleton.startsWith(querySkeleton)) return 3;
-  if (querySkeleton && startsInWord(nameSkeleton, querySkeleton)) return 4;
+  if (startsInWord(nameSkeleton, querySkeleton)) return 4;
   return null;
 }
 
