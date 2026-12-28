@@ -144,6 +144,10 @@ function ok(places) {
   return { source: "tlv-libraries", status: "ok", places };
 }
 
+function pending(source = "tlv-libraries") {
+  return { source, status: "pending" };
+}
+
 function controller(section, callFunction, options = {}) {
   return createWhereToGet(section, {
     callFunction,
@@ -356,6 +360,81 @@ describe("where-to-get", () => {
       await delay(12);
       assert.equal(calls, 2, "unknown results are retried instead of cached");
     }
+  });
+
+  it("retries a pending source with the same body and renders its later result", async () => {
+    const { section, list } = fixture();
+    const bodies = [];
+    const where = controller(section, async (_name, body) => {
+      bodies.push(body);
+      return bodies.length === 1 ? pending() : ok([place("אחרי המתנה")]);
+    }, { pendingDelaysMs: [1] });
+
+    where.show(book());
+    await delay(10);
+
+    assert.deepEqual(bodies, [
+      { simania_id: Number(true) },
+      { simania_id: Number(true) },
+    ]);
+    assert.equal(list.querySelector(".where-place-name").textContent, "אחרי המתנה");
+  });
+
+  it("gives up honestly after every pending retry", async () => {
+    const { section, list } = fixture();
+    let calls = 0;
+    controller(section, async () => {
+      calls += 1;
+      return pending();
+    }, { pendingDelaysMs: [1, 1] }).show(book());
+
+    await delay(15);
+
+    assert.equal(calls, 3);
+    assert.equal(
+      list.querySelector(".where-empty").textContent,
+      `↑${notCheckedNowText()}, או לראות אצל אילו מוכרים יש את הספר.`,
+    );
+  });
+
+  it("renders a settled source while another source is pending", async () => {
+    const { section, list } = fixture();
+    const delayedSource = {
+      name: "where-to-get",
+      body: { source: "delayed-library" },
+      points: [[320809, 347806]],
+    };
+    controller(section, async (_name, body) => (
+      body.source === "delayed-library"
+        ? pending("delayed-library")
+        : ok([place("מלאי מיידי")])
+    ), { extraSources: [delayedSource], pendingDelaysMs: [10] }).show(book());
+
+    await delay(3);
+    assert.equal(list.querySelector(".where-place-name").textContent, "מלאי מיידי");
+    assert.equal(list.querySelectorAll(".where-skeleton").length, 1);
+
+    await delay(15);
+    assert.equal(list.querySelector(".where-place-name").textContent, "מלאי מיידי");
+  });
+
+  it("cancels a book's pending retries when another book is shown", async () => {
+    const { section } = fixture();
+    const firstId = Number(true);
+    const secondId = firstId + Number(true);
+    const calls = [];
+    const where = controller(section, async (_name, body) => {
+      calls.push(body.simania_id);
+      return body.simania_id === firstId ? pending() : ok([]);
+    }, { pendingDelaysMs: [10, 10] });
+
+    where.show(book({ simania_id: firstId }));
+    await delay(3);
+    where.show(book({ simania_id: secondId }));
+    await delay(30);
+
+    assert.equal(calls.filter((id) => id === firstId).length, 1);
+    assert.equal(calls.filter((id) => id === secondId).length, 1);
   });
 
   it("drops a late result after another book is shown", async () => {

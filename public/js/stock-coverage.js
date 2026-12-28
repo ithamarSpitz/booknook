@@ -25,4 +25,24 @@ export const TLV_LIBRARY_POINTS = Object.freeze([
   [321251, 348324],
 ]);
 
+export const HAIFA_LIBRARY_POINTS = Object.freeze([
+  [328086, 349975],
+  [327898, 349844],
+  [327898, 349844],
+  [328121, 349695],
+  [328345, 350568],
+  [328134, 350729],
+  [328321, 349777],
+  [328077, 349610],
+  [327929, 350205],
+  [327866, 350199],
+  [327735, 349923],
+  [328296, 349790],
+  [328319, 350678],
+  [328202, 349593],
+  [327847, 349959],
+]);
+
+export const TIRAT_LIBRARY_POINTS = Object.freeze([[327604, 349749]]);
+
 export const GOLDMUND_POINTS = Object.freeze([[328101, 350009]]);

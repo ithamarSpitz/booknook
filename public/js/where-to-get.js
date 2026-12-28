@@ -6,6 +6,7 @@ const CACHE_MS = 10 * 60 * 1000;
 const EVRIT_PRODUCT = /^https:\/\/(www\.)?e-vrit\.co\.il\/product\/\d+(\/|$)/;
 
 export const EVRIT_HOME = "https://www.e-vrit.co.il/";
+export const PENDING_DELAYS_MS = Object.freeze([1500, 2500, 3500, 4500]);
 
 export function emptyText(radius) {
   return `לא נמצא במלאי במרחק ${radius} ק״מ ממך. אפשר להשיג אותו דרך הכפתורים באינטרנט למעלה`;
@@ -151,6 +152,7 @@ export function createWhereToGet(sectionEl, {
   coverage = TLV_LIBRARY_POINTS,
   resolveEvrit = null,
   extraSources = [],
+  pendingDelaysMs = PENDING_DELAYS_MS,
 }) {
   const links = sectionEl.querySelectorAll("[data-online]");
   const simaniaLink = sectionEl.querySelector(".where-simania");
@@ -158,6 +160,7 @@ export function createWhereToGet(sectionEl, {
   const list = sectionEl.querySelector(".where-list");
   const cache = new Map();
   const evritCache = new Map();
+  const timers = new Set();
   let token = 0;
   let shownId = null;
 
@@ -172,9 +175,8 @@ export function createWhereToGet(sectionEl, {
     }
   }
 
-  function skeletons(target) {
-    target.replaceChildren();
-    for (let i = 0; i < 2; i += 1) {
+  function appendSkeletons(target, count) {
+    for (let i = 0; i < count; i += 1) {
       const item = document.createElement("li");
       item.className = "where-skeleton";
       item.setAttribute("aria-busy", "true");
@@ -192,6 +194,24 @@ export function createWhereToGet(sectionEl, {
       item.append(name, line, icons);
       target.append(item);
     }
+  }
+
+  function skeletons(target) {
+    target.replaceChildren();
+    appendSkeletons(target, 2);
+  }
+
+  function cancelTimers() {
+    for (const timer of timers) clearTimeout(timer);
+    timers.clear();
+  }
+
+  function schedule(callback, delayMs) {
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      callback();
+    }, delayMs);
+    timers.add(timer);
   }
 
   function renderEmpty(book, message) {
@@ -293,6 +313,7 @@ export function createWhereToGet(sectionEl, {
   }
 
   function clear() {
+    cancelTimers();
     token += 1;
     shownId = null;
     sectionEl.hidden = true;
@@ -300,6 +321,7 @@ export function createWhereToGet(sectionEl, {
   }
 
   function show(book) {
+    cancelTimers();
     const mine = ++token;
     const from = getLocation();
     const radius = getRadiusKm();
@@ -329,6 +351,7 @@ export function createWhereToGet(sectionEl, {
           places: fresh ? cached.places : [],
           settled: fresh,
           validated: fresh,
+          pending: false,
         };
       });
     if (!states.length) {
@@ -341,6 +364,7 @@ export function createWhereToGet(sectionEl, {
       const places = states.flatMap((state) => state.places);
       if (placesInRange(places, from, radius).length) {
         renderPlaces(list, places, from, radius);
+        appendSkeletons(list, states.filter((state) => state.pending && !state.settled).length);
       } else if (states.every((state) => state.settled)) {
         const allValidated = states.every((state) => state.validated);
         renderEmpty(book, allValidated ? emptyText(radius) : notCheckedNowText());
@@ -352,29 +376,47 @@ export function createWhereToGet(sectionEl, {
     const pending = states.filter((state) => !state.settled);
     if (!pending.length) return;
 
-    setTimeout(() => {
+    function settle(state, places = null) {
+      if (mine !== token) return;
+      if (places !== null) {
+        state.places = places;
+        state.validated = true;
+        cache.set(state.key, { at: now(), places });
+      }
+      state.pending = false;
+      state.settled = true;
+      render();
+    }
+
+    async function lookup(state, retryIndex) {
+      const expectedSource = state.source.body?.source ?? "tlv-libraries";
+      const body = { simania_id: simaniaId, ...state.source.body };
+      try {
+        const response = await withTimeout(
+          callFunction(state.source.name, body),
+          timeoutMs,
+        );
+        if (mine !== token) return;
+        if (response?.source === expectedSource && response.status === "pending") {
+          state.pending = true;
+          render();
+          if (retryIndex < pendingDelaysMs.length) {
+            schedule(() => void lookup(state, retryIndex + 1), pendingDelaysMs[retryIndex]);
+          } else {
+            settle(state);
+          }
+          return;
+        }
+        settle(state, validatedPlaces(response, expectedSource));
+      } catch {
+        settle(state);
+      }
+    }
+
+    schedule(() => {
       if (mine !== token) return;
       for (const state of pending) {
-        void (async () => {
-          try {
-            const response = await withTimeout(
-              callFunction(state.source.name, { simania_id: simaniaId, ...state.source.body }),
-              timeoutMs,
-            );
-            const places = validatedPlaces(response, state.source.body?.source ?? "tlv-libraries");
-            if (places !== null) {
-              if (mine !== token) return;
-              state.places = places;
-              state.validated = true;
-              cache.set(state.key, { at: now(), places });
-            }
-          } catch {
-            // A source failure is an unknown result and remains invisible.
-          } finally {
-            state.settled = true;
-            if (mine === token) render();
-          }
-        })();
+        void lookup(state, 0);
       }
     }, 0);
   }

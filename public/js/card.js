@@ -10,7 +10,11 @@ import {
 import { getLocation } from "./location.js";
 import { createWhereToGet } from "./where-to-get.js";
 import { FUNCTIONS } from "./contract.js";
-import { GOLDMUND_POINTS } from "./stock-coverage.js";
+import {
+  GOLDMUND_POINTS,
+  HAIFA_LIBRARY_POINTS,
+  TIRAT_LIBRARY_POINTS,
+} from "./stock-coverage.js";
 
 /**
  * @param {HTMLElement} overlay `.bk` element
@@ -46,11 +50,23 @@ export function createCard(overlay, deps) {
       getLocation,
       resolveEvrit: (id) => callFunction(FUNCTIONS.WHERE_TO_GET, { simania_id: id, source: "evrit" })
         .then((r) => r?.url ?? null),
-      extraSources: [{
-        name: FUNCTIONS.WHERE_TO_GET,
-        body: { source: "goldmund" },
-        points: GOLDMUND_POINTS,
-      }],
+      extraSources: [
+        {
+          name: FUNCTIONS.WHERE_TO_GET,
+          body: { source: "goldmund" },
+          points: GOLDMUND_POINTS,
+        },
+        {
+          name: FUNCTIONS.WHERE_TO_GET,
+          body: { source: "haifa-libraries" },
+          points: HAIFA_LIBRARY_POINTS,
+        },
+        {
+          name: FUNCTIONS.WHERE_TO_GET,
+          body: { source: "tirat-library" },
+          points: TIRAT_LIBRARY_POINTS,
+        },
+      ],
     })
     : null;
 
