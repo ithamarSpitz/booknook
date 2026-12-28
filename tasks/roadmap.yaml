@@ -2432,3 +2432,10 @@ sprints:
         file: tasks/sprint-108-ivrit-locality/01-ivrit-locality.md
         stage: 1
         depends_on: []
+  S109-line2-polish:
+    name: Spaces around the line-2 separator; slider accent colour
+    tasks:
+      S109-T1:
+        file: tasks/sprint-109-line2-polish/01-css-polish.md
+        stage: 1
+        depends_on: []
