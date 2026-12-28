@@ -99,11 +99,21 @@
 }
 
 .where-place-line small {
+  display: flex;
   min-width: 0;
   flex: 1;
-  overflow: hidden;
   color: #81684e;
+}
+
+.where-address {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.where-distance {
+  flex: none;
   white-space: nowrap;
 }
 
@@ -143,6 +153,11 @@
   color: #81684e;
   background: #fffaf0;
   font-size: 13px;
+}
+
+.where-empty-sellers {
+  color: inherit;
+  text-decoration: underline;
 }
 
 .where-skeleton {
