@@ -1,5 +1,6 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { HttpError } from "../../supabase/functions/_shared/utils.ts";
+import { BOOKSEFER_PLACE } from "../../supabase/functions/_shared/booksefer.ts";
 import { GOLDMUND_PLACE } from "../../supabase/functions/_shared/goldmund.ts";
 import {
   createHandler,
@@ -1087,4 +1088,155 @@ Deno.test("where-to-get queues nothing for the default source", async () => {
   assertEquals((await response.json()).source, "tlv-libraries");
   assertEquals(value.requests.length, 0);
   assertEquals(value.cacheWrites, 1);
+});
+
+Deno.test("where-to-get queues simania-stores miss under simstores:<id> after admission", async () => {
+  currentTime = Date.parse("2026-12-28T17:00:00Z");
+  const value = state();
+  const response = await queuedHandler(value)(request(101, "simania-stores"));
+  assertEquals(await response.json(), {
+    source: "simania-stores",
+    status: "pending",
+    places: [],
+  });
+  assertEquals(value.admissionCalls, 1);
+  assertEquals(value.requests, [{
+    key: "simstores:101",
+    source: "simania-stores",
+    simania_id: 101,
+    title: "ספר לדוגמה 101",
+    author: "נועה בדויה",
+    requested_at: new Date(currentTime).toISOString(),
+  }]);
+  assertEquals(value.cacheWrites, 0);
+});
+
+Deno.test("where-to-get answers pending for an open simania-stores request without admission", async () => {
+  currentTime = Date.parse("2026-12-28T17:01:00Z");
+  const value = state();
+  value.requests.push(openRequest("simstores:101", 60_000));
+  const response = await queuedHandler(value)(request(101, "simania-stores"));
+  assertEquals(await response.json(), {
+    source: "simania-stores",
+    status: "pending",
+    places: [],
+  });
+  assertEquals(value.requests.length, 1);
+  assertEquals(value.admissionCalls, 0);
+});
+
+Deno.test("where-to-get serves simania-stores from cache without insert or admission", async () => {
+  currentTime = Date.parse("2026-12-28T17:02:00Z");
+  const value = state();
+  const place = {
+    id: "neta",
+    code: "NETA",
+    name: "חנות לדוגמה",
+    type: "store",
+    address: "רחוב לדוגמה 5, חיפה",
+    phone: "050-0000000",
+    website: "https://simania.co.il/bookdetails.php?item_id=101",
+    lat: 32.81,
+    lng: 34.97,
+  };
+  value.cache.set("simstores:101", {
+    key: "simstores:101",
+    status: "ok",
+    places: [place],
+    fetched_at: new Date(currentTime - 60_000).toISOString(),
+  });
+  const response = await queuedHandler(value)(request(101, "simania-stores"));
+  assertEquals(await response.json(), {
+    source: "simania-stores",
+    status: "ok",
+    places: [place],
+  });
+  assertEquals(value.requests.length, 0);
+  assertEquals(value.admissionCalls, 0);
+});
+
+Deno.test("where-to-get admits, looks up, and caches a booksefer miss", async () => {
+  currentTime = Date.parse("2026-12-28T18:00:00Z");
+  const value = state();
+  const place = {
+    ...BOOKSEFER_PLACE,
+    website: "https://www.booksefer.co.il/index.php?dir=site&page=catalog&op=item&cs=901",
+  };
+  let lookups = 0;
+  const response = await createHandler({
+    requireUser: async () => "user-one",
+    serviceClient: () => database(value) as never,
+    lookupBooksefer: async () => {
+      lookups++;
+      return { status: "ok", places: [place] };
+    },
+    now: () => currentTime,
+  })(request(101, "booksefer"));
+  assertEquals(await response.json(), {
+    source: "booksefer",
+    status: "ok",
+    places: [place],
+  });
+  assertEquals(value.admissionCalls, 1);
+  assertEquals(lookups, 1);
+  assertEquals(value.cacheWrites, 1);
+  assertEquals(value.cache.get("booksefer:101")?.places, [place]);
+});
+
+Deno.test("where-to-get does not look up or cache booksefer when admission is rejected", async () => {
+  currentTime = Date.parse("2026-12-28T18:01:00Z");
+  const value = state();
+  value.lookups = Array.from({ length: 20 }, () => ({
+    user_id: "user-one",
+    at: new Date(currentTime).toISOString(),
+  }));
+  let lookups = 0;
+  const response = await createHandler({
+    requireUser: async () => "user-one",
+    serviceClient: () => database(value) as never,
+    lookupBooksefer: async () => {
+      lookups++;
+      return { status: "ok", places: [BOOKSEFER_PLACE] };
+    },
+    now: () => currentTime,
+  })(request(101, "booksefer"));
+  assertEquals(await response.json(), {
+    source: "booksefer",
+    status: "unknown",
+    places: [],
+  });
+  assertEquals(lookups, 0);
+  assertEquals(value.cacheWrites, 0);
+});
+
+Deno.test("where-to-get serves a booksefer cache hit without admission or lookup", async () => {
+  currentTime = Date.parse("2026-12-28T18:02:00Z");
+  const value = state();
+  const place = {
+    ...BOOKSEFER_PLACE,
+    website: "https://www.booksefer.co.il/index.php?dir=site&page=catalog&op=item&cs=902",
+  };
+  value.cache.set("booksefer:101", {
+    key: "booksefer:101",
+    status: "ok",
+    places: [place],
+    fetched_at: new Date(currentTime - 60_000).toISOString(),
+  });
+  let lookups = 0;
+  const response = await createHandler({
+    requireUser: async () => "user-one",
+    serviceClient: () => database(value) as never,
+    lookupBooksefer: async () => {
+      lookups++;
+      return { status: "ok", places: [] };
+    },
+    now: () => currentTime,
+  })(request(101, "booksefer"));
+  assertEquals(await response.json(), {
+    source: "booksefer",
+    status: "ok",
+    places: [place],
+  });
+  assertEquals(value.admissionCalls, 0);
+  assertEquals(lookups, 0);
 });

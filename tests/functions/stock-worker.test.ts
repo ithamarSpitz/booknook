@@ -33,9 +33,14 @@ class FakeSocket implements SocketLike {
 }
 
 function row(id: number, source: StockRequest["source"] = "haifa-libraries") {
+  const prefix = source === "haifa-libraries"
+    ? "haifa"
+    : source === "tirat-library"
+    ? "tirat"
+    : "simstores";
   return {
     id,
-    key: `${source === "haifa-libraries" ? "haifa" : "tirat"}:${100 + id}`,
+    key: `${prefix}:${100 + id}`,
     source,
     simania_id: 100 + id,
     title: `כותרת מומצאת ${id}`,
@@ -384,5 +389,112 @@ Deno.test("stock worker looks up a row once when it is claimed again", async () 
   assertEquals(started.map((s) => s.title), [row(1).title, row(2).title]);
   assertEquals(cacheKeys(worker.calls), [row(1).key, row(2).key]);
   assertEquals(doneIds(worker.calls), ["eq.1", "eq.2"]);
+  await worker.stop();
+});
+
+Deno.test("stock worker dispatches simania-stores to store lookup and writes cache + done", async () => {
+  const catalogCalls: unknown[] = [];
+  const storeCalls: number[] = [];
+  const place = {
+    id: "neta",
+    code: "NETA",
+    name: "חנות לדוגמה",
+    type: "store" as const,
+    address: "רחוב לדוגמה 5, חיפה",
+    phone: "050-0000000",
+    website: "https://simania.co.il/bookdetails.php?item_id=101",
+    lat: 32.81,
+    lng: 34.97,
+  };
+  const worker = harness({
+    lookup: async (source, book) => {
+      catalogCalls.push([source, book]);
+      return { status: "ok", places: [] };
+    },
+    lookupStores: async (simaniaId) => {
+      storeCalls.push(simaniaId);
+      return { status: "ok", places: [place] };
+    },
+  });
+  await settle();
+  worker.queue.push(row(1, "simania-stores"));
+  worker.sockets[0].insert();
+  await settle();
+
+  assertEquals(catalogCalls, []);
+  assertEquals(storeCalls, [101]);
+  const writes = worker.calls.filter((call) =>
+    !call.url.pathname.endsWith("claim_stock_request")
+  );
+  const at = new Date(NOW).toISOString();
+  assertEquals(writes.length, 2);
+  assertEquals(writes[0].body, {
+    key: "simstores:101",
+    status: "ok",
+    places: [place],
+    fetched_at: at,
+  });
+  assertEquals(writes[1].body, { done_at: at });
+  assertEquals(worker.lines, [
+    `${at} simania-stores simania_id=101 status=ok places=1 ms=0`,
+  ]);
+  await worker.stop();
+});
+
+Deno.test("stock worker runs simania-stores and haifa-libraries in separate lanes", async () => {
+  const { started, release, lookup } = deferredLookups();
+  const storeRelease: Array<() => void> = [];
+  const storeStarted: number[] = [];
+  const worker = harness({
+    lookup,
+    lookupStores: async (simaniaId) => {
+      storeStarted.push(simaniaId);
+      await new Promise<void>((resolve) => storeRelease.push(resolve));
+      return { status: "ok", places: [] };
+    },
+  });
+  await settle();
+  worker.queue.push(row(1, "haifa-libraries"));
+  worker.sockets[0].insert();
+  await settle();
+  assertEquals(started.map((s) => s.source), ["haifa-libraries"]);
+
+  worker.queue.push(row(2, "simania-stores"));
+  worker.sockets[0].insert();
+  await settle();
+  assertEquals(storeStarted, [102]);
+  assertEquals(doneIds(worker.calls), []);
+
+  storeRelease[0]();
+  await settle();
+  assertEquals(doneIds(worker.calls), ["eq.2"]);
+  release[0]();
+  await settle();
+  assertEquals(doneIds(worker.calls), ["eq.2", "eq.1"]);
+  await worker.stop();
+});
+
+Deno.test("stock worker caches unknown when store lookup throws", async () => {
+  const worker = harness({
+    lookupStores: async () => {
+      throw new Error("Simania seller lookup failed: 403");
+    },
+  });
+  await settle();
+  worker.queue.push(row(1, "simania-stores"));
+  worker.sockets[0].insert();
+  await settle();
+
+  const at = new Date(NOW).toISOString();
+  const cacheWrite = worker.calls.find((call) =>
+    call.url.pathname.endsWith("/stock_cache")
+  );
+  assertEquals(cacheWrite?.body, {
+    key: "simstores:101",
+    status: "unknown",
+    places: [],
+    fetched_at: at,
+  });
+  assertEquals(doneIds(worker.calls), ["eq.1"]);
   await worker.stop();
 });

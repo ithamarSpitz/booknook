@@ -371,7 +371,9 @@ export type WhereToGetRequest = {
     | "goldmund"
     | "evrit"
     | "haifa-libraries"
-    | "tirat-library";
+    | "tirat-library"
+    | "simania-stores"
+    | "booksefer";
 };
 export type WhereToGetResponse = {
   source:
@@ -379,7 +381,9 @@ export type WhereToGetResponse = {
     | "goldmund"
     | "evrit"
     | "haifa-libraries"
-    | "tirat-library";
+    | "tirat-library"
+    | "simania-stores"
+    | "booksefer";
   /** "pending": queued for the stock worker; ask again. */
   status: "ok" | "unknown" | "pending";
   places: StockPlace[];

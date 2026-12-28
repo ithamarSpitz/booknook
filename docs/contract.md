@@ -224,7 +224,7 @@ RLS has no client policies; service role only. Entries are fresh for 24 hours.
 
 `stock_lookups` is the server-only rate-limit log: identity `id`, required `user_id`, and `at` (default `now()`). `(user_id, at)` is indexed. Both tables have RLS enabled with no client policies or client privileges; only the service role has access.
 
-`stock_requests` is the server-only queue of Haifa/Tirat lookups: identity `id`, `key`, `source` (`haifa-libraries` or `tirat-library`), `simania_id`, `title`, optional `author`, `requested_at` (default `now()`), `claimed_at`, and `done_at`. `(key, requested_at)` is indexed. It has RLS enabled with access for the service role only, is part of the `supabase_realtime` publication, and is claimed through `claim_stock_request()`.
+`stock_requests` is the server-only queue of Haifa/Tirat and Simania-store lookups: identity `id`, `key`, `source` (`haifa-libraries`, `tirat-library`, or `simania-stores`), `simania_id`, `title`, optional `author`, `requested_at` (default `now()`), `claimed_at`, and `done_at`. `(key, requested_at)` is indexed. It has RLS enabled with access for the service role only, is part of the `supabase_realtime` publication, and is claimed through `claim_stock_request()`.
 
 `store_catalogs` stores whole public store catalogs server-side: `source` (text primary key), `items` (JSON array, default `[]`), nullable `fetched_at`, and nullable `claimed_at`. RLS and revoked client privileges make it service-role only. `claim_store_catalog_refresh(source)` serializes refresh claims and admits one only for a missing or at-least-24-hour-old catalog whose previous claim is absent or at least 5 minutes old.
 
@@ -423,7 +423,7 @@ The browser never renders that `409` as an error toast. When `existing` identifi
 
 ### `where-to-get`
 
-Request `WhereToGetRequest`: `{"simania_id":1234,"source":"tlv-libraries"}`. `source` may be `tlv-libraries`, `goldmund`, `evrit`, `haifa-libraries`, or `tirat-library`; omitting it means `tlv-libraries`, and any other value returns 400. The server reads the edition title and author; free-text search input is never accepted. Response `WhereToGetResponse` has `source`, `status` (`ok`, `unknown`, or, for the two queued sources below, `pending`), `places`, and an optional `url` used only by e-vrit:
+Request `WhereToGetRequest`: `{"simania_id":1234,"source":"tlv-libraries"}`. `source` may be `tlv-libraries`, `goldmund`, `evrit`, `haifa-libraries`, `tirat-library`, `simania-stores`, or `booksefer`; omitting it means `tlv-libraries`, and any other value returns 400. The server reads the edition title and author; free-text search input is never accepted. Response `WhereToGetResponse` has `source`, `status` (`ok`, `unknown`, or, for the queued sources below, `pending`), `places`, and an optional `url` used only by e-vrit:
 
 ```json
 {"source":"tlv-libraries","status":"ok","places":[{"id":"tlv-ZZ","code":"ZZ","name":"ספרייה לדוגמה","type":"library","address":"רחוב לדוגמה 1, תל אביב","phone":null,"website":"https://example.test/library","lat":32.1,"lng":34.8}]}
@@ -437,15 +437,17 @@ For `evrit`, the function sends `POST https://www.e-vrit.co.il/api/search` on de
 
 For `goldmund`, the function reads the store's public catalog file at `https://files.goldmundbooks.com/catalog.json`, sending the documented BookNook user agent with an 8-second request-and-body budget. It never makes a per-book upstream request and never counts against the lookup limit. The whole catalog is refreshed at most daily through a five-minute serialized claim; malformed or undersized files and other refresh failures preserve the old catalog. A usable, even stale, catalog returns `{"source":"goldmund","status":"ok","places":[]}` or the single Goldmund store in `places` when the title and author match. With no usable catalog it returns `unknown` with no places. Parsed items are retained in module memory by `fetched_at` so warm requests do not repeatedly read the full catalog row.
 
-For `haifa-libraries` and `tirat-library` the function never calls the catalogs: they accept only Israeli IP addresses. Lookups go through a queue:
+For `haifa-libraries`, `tirat-library`, and `simania-stores` the function never calls the catalogs or Simania: they block Supabase server IPs. Lookups go through a queue:
 
-1. The cache key is `haifa:<simania_id>` or `tirat:<simania_id>`. A fresh `stock_cache` row is returned: `ok` for 6 hours, `unknown` for 10 minutes. Cache hits do not count against the lookup limit.
+1. The cache key is `haifa:<simania_id>`, `tirat:<simania_id>`, or `simstores:<simania_id>`. A fresh `stock_cache` row is returned: `ok` for 6 hours, `unknown` for 10 minutes. Cache hits do not count against the lookup limit.
 2. Otherwise, if an unfinished `stock_requests` row for the key is less than 2 minutes old, the response is `pending`. Nothing is inserted and nothing counts against the limit.
 3. Otherwise the request passes the same admission limit as TLV. A rejection returns `unknown`, uncached. An admitted request inserts a `stock_requests` row and returns `{"source":"haifa-libraries","status":"pending","places":[]}`. A database failure returns `unknown`.
 
 Requests older than 1 day are deleted opportunistically.
 
-The stock worker (`scripts/stock-worker.ts`, runbook `docs/stock-worker.md`) runs on the operator's VM in Israel and opens only outbound connections to Supabase. It hears about new rows over Realtime and also checks on start and every 30 seconds. It claims requests through the service-only `claim_stock_request()` RPC (oldest first; unfinished and under 2 minutes old; a claim is retried after 1 minute) and looks them up in one lane per catalog, Haifa and Tirat in parallel with at most one in-flight lookup per catalog. It looks each one up with an honest user agent and a pause between catalog requests, writes the result (`ok` or `unknown`) to `stock_cache`, and sets `done_at`.
+The stock worker (`scripts/stock-worker.ts`, runbook `docs/stock-worker.md`) runs on the operator's VM in Israel and opens only outbound connections to Supabase. It hears about new rows over Realtime and also checks on start and every 30 seconds. It claims requests through the service-only `claim_stock_request()` RPC (oldest first; unfinished and under 2 minutes old; a claim is retried after 1 minute) and looks them up in one lane per source, Haifa, Tirat, and `simania-stores` in parallel with at most one in-flight lookup per source. For `simania-stores`, the worker reads the Simania book page and keeps only the configured store sellers that are in stock and active; private sellers are never shown, and each place's `website` is the Simania book page. It looks each one up with an honest user agent and a pause between catalog requests, writes the result (`ok` or `unknown`) to `stock_cache`, and sets `done_at`.
+
+For `booksefer`, the function searches Booksefer on demand (`booksefer:<simania_id>`), with TTLs of 6 hours for `ok` and 10 minutes for `unknown`, and admission through `acquire_stock_lookup` (a rejection returns `unknown`, uncached). Each matching in-stock place's `website` is the item page.
 
 On `pending`, the client asks again until it gets `ok` or `unknown`, and gives up after about 12 seconds (S112-T3); it then shows "לא הצלחנו לבדוק כרגע" for those rows only. The card and the other sources are never blocked.
 

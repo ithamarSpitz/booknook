@@ -5,6 +5,7 @@ import {
   inStockCodes,
   placesFor,
 } from "../_shared/stock.ts";
+import { lookupBooksefer } from "../_shared/booksefer.ts";
 import { lookupEvrit, STOCK_USER_AGENT } from "../_shared/evrit.ts";
 import {
   GOLDMUND_CATALOG_URL,
@@ -41,6 +42,7 @@ const PENDING_TTL_MS = 2 * 60 * 1000;
 type Book = { title: string; author: string | null };
 type LookupResult = { status: "ok" | "unknown"; places: StockPlace[] };
 type StockSource = WhereToGetResponse["source"];
+type QueuedSource = "haifa-libraries" | "tirat-library" | "simania-stores";
 type Fetcher = typeof fetch;
 type Database = ReturnType<typeof serviceClient>;
 type CatalogItems = Array<[string, string]>;
@@ -277,6 +279,7 @@ type FunctionDeps = {
   serviceClient: () => Database;
   fetch: Fetcher;
   lookup?: (book: Book) => Promise<LookupResult>;
+  lookupBooksefer?: (book: Book) => Promise<LookupResult>;
   lookupEvrit?: (book: Book) => Promise<{
     status: "ok" | "unknown";
     url: string | null;
@@ -332,21 +335,25 @@ async function cleanupOldLookups(
   }
 }
 
+const QUEUED_KEY_PREFIX: Record<QueuedSource, string> = {
+  "haifa-libraries": "haifa",
+  "tirat-library": "tirat",
+  "simania-stores": "simstores",
+};
+
 /**
- * The Haifa and Tirat catalogs refuse non-Israeli addresses, so a miss is only
- * queued here; the stock worker looks it up and fills stock_cache.
+ * The Haifa/Tirat catalogs and Simania refuse Supabase server IPs, so a miss
+ * is only queued here; the stock worker looks it up and fills stock_cache.
  */
 async function queuedLookup(
   db: Database,
-  source: "haifa-libraries" | "tirat-library",
+  source: QueuedSource,
   simaniaId: number,
   book: Book,
   userId: string,
   timestamp: number,
 ): Promise<WhereToGetResponse> {
-  const key = `${
-    source === "haifa-libraries" ? "haifa" : "tirat"
-  }:${simaniaId}`;
+  const key = `${QUEUED_KEY_PREFIX[source]}:${simaniaId}`;
   try {
     const cacheQuery = await db.from("stock_cache")
       .select("status,places,fetched_at")
@@ -488,6 +495,8 @@ export function createHandler(overrides: Partial<FunctionDeps> = {}) {
           "evrit",
           "haifa-libraries",
           "tirat-library",
+          "simania-stores",
+          "booksefer",
         ] as const).includes(source as StockSource)
       ) {
         throw new HttpError(400, "Unknown availability source.");
@@ -517,7 +526,10 @@ export function createHandler(overrides: Partial<FunctionDeps> = {}) {
         ));
       }
 
-      if (source === "haifa-libraries" || source === "tirat-library") {
+      if (
+        source === "haifa-libraries" || source === "tirat-library" ||
+        source === "simania-stores"
+      ) {
         return json(
           await queuedLookup(
             db,
@@ -530,9 +542,12 @@ export function createHandler(overrides: Partial<FunctionDeps> = {}) {
         );
       }
 
-      const cacheKey = `${
-        source === "evrit" ? "evrit" : "tlv"
-      }:${input.simania_id}`;
+      const cachePrefix = source === "evrit"
+        ? "evrit"
+        : source === "booksefer"
+        ? "booksefer"
+        : "tlv";
+      const cacheKey = `${cachePrefix}:${input.simania_id}`;
       const cacheQuery = await db.from("stock_cache")
         .select("status,places,url,fetched_at")
         .eq("key", cacheKey)
@@ -593,14 +608,22 @@ export function createHandler(overrides: Partial<FunctionDeps> = {}) {
       }
       let lookupResult: LookupResult;
       try {
-        lookupResult = deps.lookup
-          ? await deps.lookup(edition)
-          : await lookupTlvLibraries(
-            edition,
-            deps.fetch,
-            deps.lookupTimeoutMs,
-            deps.now,
-          );
+        if (source === "booksefer") {
+          lookupResult = deps.lookupBooksefer
+            ? await deps.lookupBooksefer(edition)
+            : await lookupBooksefer(edition, deps.fetch, {
+              timeoutMs: deps.lookupTimeoutMs,
+            });
+        } else {
+          lookupResult = deps.lookup
+            ? await deps.lookup(edition)
+            : await lookupTlvLibraries(
+              edition,
+              deps.fetch,
+              deps.lookupTimeoutMs,
+              deps.now,
+            );
+        }
       } catch {
         lookupResult = { status: "unknown", places: [] };
       }
@@ -615,7 +638,7 @@ export function createHandler(overrides: Partial<FunctionDeps> = {}) {
       } catch {
         // Availability remains useful even when the cache cannot be updated.
       }
-      return json(result(lookupResult.status, lookupResult.places));
+      return json(result(lookupResult.status, lookupResult.places, source));
     } catch (error) {
       return errorResponse(error);
     }
