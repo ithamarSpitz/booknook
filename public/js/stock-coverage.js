@@ -24,3 +24,5 @@ export const TLV_LIBRARY_POINTS = Object.freeze([
   [320326, 347478],
   [321251, 348324],
 ]);
+
+export const GOLDMUND_POINTS = Object.freeze([[328101, 350009]]);
