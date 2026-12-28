@@ -197,6 +197,7 @@
 .settings-radius-range {
   min-width: 0;
   width: 100%;
+  accent-color: var(--ink);
 }
 
 .settings-radius-number {
