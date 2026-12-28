@@ -9,6 +9,8 @@ import {
 } from "./data.js";
 import { getLocation } from "./location.js";
 import { createWhereToGet } from "./where-to-get.js";
+import { FUNCTIONS } from "./contract.js";
+import { GOLDMUND_POINTS } from "./stock-coverage.js";
 
 /**
  * @param {HTMLElement} overlay `.bk` element
@@ -37,10 +39,18 @@ export function createCard(overlay, deps) {
   const removeBtn = overlay.querySelector(".bk-remove");
   const cardEl = $(".bk-card");
   const whereEl = $(".bk-where");
-  const where = whereEl && (deps.callFunction || deps.api?.callFunction)
+  const callFunction = deps.callFunction || deps.api?.callFunction;
+  const where = whereEl && callFunction
     ? createWhereToGet(whereEl, {
-      callFunction: deps.callFunction || deps.api.callFunction,
+      callFunction,
       getLocation,
+      resolveEvrit: (id) => callFunction(FUNCTIONS.WHERE_TO_GET, { simania_id: id, source: "evrit" })
+        .then((r) => r?.url ?? null),
+      extraSources: [{
+        name: FUNCTIONS.WHERE_TO_GET,
+        body: { source: "goldmund" },
+        points: GOLDMUND_POINTS,
+      }],
     })
     : null;
 

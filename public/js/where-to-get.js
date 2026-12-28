@@ -3,6 +3,9 @@ import { getRadiusKm as readRadiusKm } from "./location.js";
 import { TLV_LIBRARY_POINTS } from "./stock-coverage.js";
 
 const CACHE_MS = 10 * 60 * 1000;
+const EVRIT_PRODUCT = /^https:\/\/(www\.)?e-vrit\.co\.il\/product\/\d+(\/|$)/;
+
+export const EVRIT_HOME = "https://www.e-vrit.co.il/";
 
 export function emptyText(radius) {
   return `לא נמצא במלאי במרחק ${radius} ק״מ ממך. אפשר להשיג אותו דרך הכפתורים באינטרנט למעלה`;
@@ -42,6 +45,7 @@ export function onlineLinks(book) {
   return {
     steimatzky: `https://www.steimatzky.co.il/catalogsearch/result/?q=${encodeURIComponent(titleAndAuthor)}`,
     booknet: `https://www.booknet.co.il/%D7%97%D7%99%D7%A4%D7%95%D7%A9?q=${encodeURIComponent(title)}`,
+    evrit: EVRIT_HOME,
     simania: Number(book?.simania_id) > 0
       ? `https://simania.co.il/bookdetails.php?item_id=${book.simania_id}`
       : null,
@@ -82,8 +86,8 @@ function validPlace(place) {
     && Number.isFinite(place.lat) && Number.isFinite(place.lng);
 }
 
-function validatedPlaces(response) {
-  if (!response || response.source !== "tlv-libraries" || response.status !== "ok"
+function validatedPlaces(response, source) {
+  if (!response || response.source !== source || response.status !== "ok"
     || !Array.isArray(response.places) || !response.places.every(validPlace)) return null;
   return response.places;
 }
@@ -145,16 +149,19 @@ export function createWhereToGet(sectionEl, {
   timeoutMs = 3500,
   now = () => Date.now(),
   coverage = TLV_LIBRARY_POINTS,
+  resolveEvrit = null,
+  extraSources = [],
 }) {
   const links = sectionEl.querySelectorAll("[data-online]");
   const simaniaLink = sectionEl.querySelector(".where-simania");
   const caption = sectionEl.querySelector(".where-location-label");
   const list = sectionEl.querySelector(".where-list");
   const cache = new Map();
+  const evritCache = new Map();
   let token = 0;
+  let shownId = null;
 
-  // Each entry owns its call and settlement state; another source can be appended here.
-  const sources = [{ name: FUNCTIONS.WHERE_TO_GET }];
+  const sources = [{ name: FUNCTIONS.WHERE_TO_GET, points: coverage }, ...extraSources];
 
   function fillOnline(book) {
     const urls = onlineLinks(book);
@@ -163,19 +170,6 @@ export function createWhereToGet(sectionEl, {
       simaniaLink.hidden = !urls.simania;
       if (urls.simania) simaniaLink.href = urls.simania;
     }
-  }
-
-  const sourceViews = sources.map((source, index) => {
-    if (index === 0) return { source, list };
-    const sourceList = document.createElement("ul");
-    sourceList.className = "where-list";
-    sourceList.dataset.whereSource = source.name;
-    list.after(sourceList);
-    return { source, list: sourceList };
-  });
-
-  function clearLists() {
-    for (const view of sourceViews) view.list.replaceChildren();
   }
 
   function skeletons(target) {
@@ -201,7 +195,7 @@ export function createWhereToGet(sectionEl, {
   }
 
   function renderEmpty(book, message) {
-    clearLists();
+    list.replaceChildren();
     const empty = document.createElement("div");
     empty.className = "where-empty";
     const icon = document.createElement("span");
@@ -276,10 +270,33 @@ export function createWhereToGet(sectionEl, {
     }
   }
 
+  function setEvritHref(href) {
+    for (const link of links) {
+      if (link.dataset.online === "evrit") link.href = href;
+    }
+  }
+
+  // Only the store link depends on this; a failure leaves the home page in place.
+  async function linkEvrit(simaniaId) {
+    let url = evritCache.get(simaniaId);
+    if (url === undefined) {
+      try {
+        url = await resolveEvrit(simaniaId);
+      } catch {
+        return;
+      }
+      evritCache.set(simaniaId, url);
+    }
+    if (shownId === simaniaId && typeof url === "string" && EVRIT_PRODUCT.test(url)) {
+      setEvritHref(url);
+    }
+  }
+
   function clear() {
     token += 1;
+    shownId = null;
     sectionEl.hidden = true;
-    clearLists();
+    list.replaceChildren();
   }
 
   function show(book) {
@@ -291,78 +308,71 @@ export function createWhereToGet(sectionEl, {
     if (caption) caption.textContent = `${from.label} · עד ${radius} ק״מ`;
 
     const simaniaId = Number(book?.simania_id);
+    shownId = simaniaId;
     if (!Number.isFinite(simaniaId) || simaniaId <= 0) {
       renderEmpty(book, cannotCheckText());
       return;
     }
+    if (resolveEvrit) void linkEvrit(simaniaId);
 
-    const checkable = coverage.some(([latE4, lngE4]) => (
-      distanceKm(from, { lat: latE4 / 1e4, lng: lngE4 / 1e4 }) <= radius
-    ));
-    if (!checkable) {
+    const states = sources
+      .filter((source) => source.points.some(([latE4, lngE4]) => (
+        distanceKm(from, { lat: latE4 / 1e4, lng: lngE4 / 1e4 }) <= radius
+      )))
+      .map((source) => {
+        const key = JSON.stringify([simaniaId, source.name, source.body ?? null]);
+        const cached = cache.get(key);
+        const fresh = Boolean(cached) && now() - cached.at < CACHE_MS;
+        return {
+          source,
+          key,
+          places: fresh ? cached.places : [],
+          settled: fresh,
+          validated: fresh,
+        };
+      });
+    if (!states.length) {
       renderEmpty(book, noneCheckableText(radius));
       return;
     }
-    for (const view of sourceViews) skeletons(view.list);
 
-    const cached = cache.get(simaniaId);
-    if (cached && now() - cached.at < CACHE_MS) {
-      const allPlacesInRange = sourceViews.flatMap((view) => {
-        const result = cached.results.find((entry) => entry.source === view.source.name);
-        const places = result?.places ?? [];
-        renderPlaces(view.list, places, from, radius);
-        return placesInRange(places, from, radius);
-      });
-      if (!allPlacesInRange.length) renderEmpty(book, emptyText(radius));
-      return;
+    // All sources share one distance-sorted list; skeletons stay until there is something to say.
+    function render() {
+      const places = states.flatMap((state) => state.places);
+      if (placesInRange(places, from, radius).length) {
+        renderPlaces(list, places, from, radius);
+      } else if (states.every((state) => state.settled)) {
+        const allValidated = states.every((state) => state.validated);
+        renderEmpty(book, allValidated ? emptyText(radius) : notCheckedNowText());
+      }
     }
+
+    skeletons(list);
+    render();
+    const pending = states.filter((state) => !state.settled);
+    if (!pending.length) return;
 
     setTimeout(() => {
       if (mine !== token) return;
-      const states = sourceViews.map((view) => ({
-        ...view,
-        places: [],
-        settled: false,
-        validated: false,
-      }));
-      for (const state of states) {
+      for (const state of pending) {
         void (async () => {
           try {
             const response = await withTimeout(
-              callFunction(state.source.name, { simania_id: simaniaId }),
+              callFunction(state.source.name, { simania_id: simaniaId, ...state.source.body }),
               timeoutMs,
             );
-            const places = validatedPlaces(response);
+            const places = validatedPlaces(response, state.source.body?.source ?? "tlv-libraries");
             if (places !== null) {
               if (mine !== token) return;
               state.places = places;
               state.validated = true;
+              cache.set(state.key, { at: now(), places });
             }
           } catch {
             // A source failure is an unknown result and remains invisible.
           } finally {
             state.settled = true;
-            if (mine !== token) return;
-            if (state.validated) renderPlaces(state.list, state.places, from, radius);
-            else state.list.replaceChildren();
-            const allPlacesInRange = states.flatMap((entry) => (
-              placesInRange(entry.places, from, radius)
-            ));
-            if (states.every((entry) => entry.settled)) {
-              const allValidated = states.every((entry) => entry.validated);
-              if (allValidated) {
-                cache.set(simaniaId, {
-                  at: now(),
-                  results: states.map((entry) => ({
-                    source: entry.source.name,
-                    places: entry.places,
-                  })),
-                });
-              }
-              if (!allPlacesInRange.length) {
-                renderEmpty(book, allValidated ? emptyText(radius) : notCheckedNowText());
-              }
-            }
+            if (mine === token) render();
           }
         })();
       }

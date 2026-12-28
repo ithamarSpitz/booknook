@@ -4,6 +4,7 @@ import { afterEach, describe, it } from "node:test";
 import {
   createWhereToGet,
   distanceKm,
+  EVRIT_HOME,
   cannotCheckText,
   emptyText,
   formatDistance,
@@ -103,7 +104,7 @@ function fixture() {
 
   const section = element("section", "bk-where");
   const online = element("div", "where-online-links");
-  for (const name of ["steimatzky", "booknet"]) {
+  for (const name of ["steimatzky", "booknet", "evrit"]) {
     const link = element("a");
     link.dataset.online = name;
     online.append(link);
@@ -198,11 +199,11 @@ describe("where-to-get", () => {
   });
 
   it("offers exactly the two store links that have addressable search results", () => {
-    assert.equal(Object.hasOwn(onlineLinks(book()), "evrit"), false);
+    assert.equal(onlineLinks(book()).evrit, EVRIT_HOME);
     const html = readFileSync(new URL("../../public/index.html", import.meta.url), "utf8");
     assert.deepEqual(
       [...html.matchAll(/data-online="([^"]+)"/g)].map((match) => match[1]),
-      ["steimatzky", "booknet"],
+      ["steimatzky", "booknet", "evrit"],
     );
   });
 
@@ -494,6 +495,124 @@ describe("where-to-get", () => {
     controller(section, async () => ok([])).show(book({ simania_id: -Number(true) }));
     assert.equal(list.querySelector(".where-empty").textContent, `↑${cannotCheckText()}.`);
     assert.equal(list.querySelector(".where-empty-sellers"), null);
+  });
+
+  const productUrl = "https://www.e-vrit.co.il/product/1000/";
+  const evritHref = (online) => online.querySelectorAll("[data-online]")[2].href;
+  const storeExtra = {
+    name: "where-to-get",
+    body: { source: "goldmund" },
+    points: [[328101, 350009]],
+  };
+  const goldmundOk = (places) => ({ source: "goldmund", status: "ok", places });
+  const storePlace = () => place("חנות בדויה", { type: "store", lat: 32.8101, lng: 35.0009 });
+  const inHaifa = () => ({ label: "מקום בדוי", lat: 32.79, lng: 34.99 });
+
+  it("links the resolved Ivrit product page and otherwise the home page", async () => {
+    const cases = [
+      [async () => productUrl, productUrl],
+      [async () => null, EVRIT_HOME],
+      [() => Promise.reject(new Error("failure")), EVRIT_HOME],
+      [async () => "https://www.e-vrit.co.il/search/x", EVRIT_HOME],
+      [async () => "https://example.test/product/1000/", EVRIT_HOME],
+    ];
+    for (const [resolveEvrit, expected] of cases) {
+      const { section, online } = fixture();
+      controller(section, async () => ok([]), { resolveEvrit }).show(book());
+      await delay();
+      assert.equal(evritHref(online), expected);
+    }
+  });
+
+  it("drops a slow Ivrit result for another book and resolves each book once", async () => {
+    const { section, online } = fixture();
+    const resolvers = new Map();
+    let calls = 0;
+    const where = controller(section, async () => ok([]), {
+      resolveEvrit: (id) => {
+        calls += 1;
+        return new Promise((resolve) => resolvers.set(id, resolve));
+      },
+    });
+
+    where.show(book({ simania_id: 1 }));
+    where.show(book({ simania_id: 2 }));
+    resolvers.get(1)(productUrl);
+    await delay();
+    assert.equal(evritHref(online), EVRIT_HOME);
+
+    where.show(book({ simania_id: 1 }));
+    await delay();
+    assert.equal(evritHref(online), productUrl);
+    assert.equal(calls, 2);
+  });
+
+  it("does not resolve Ivrit for a negative id", () => {
+    const { section, online } = fixture();
+    let calls = 0;
+    controller(section, async () => ok([]), { resolveEvrit: async () => { calls += 1; } })
+      .show(book({ simania_id: -1 }));
+    assert.equal(evritHref(online), EVRIT_HOME);
+    assert.equal(calls, 0);
+  });
+
+  it("calls only the in-range extra source and reports its outcome", async () => {
+    const cases = [
+      [async () => goldmundOk([storePlace()]), null],
+      [async () => goldmundOk([]), emptyText(20)],
+      [() => Promise.reject(Object.assign(new Error("failure"), { status: 500 })), notCheckedNowText()],
+    ];
+    for (const [response, message] of cases) {
+      const { section, list } = fixture();
+      const bodies = [];
+      controller(section, (_name, body) => {
+        bodies.push(body);
+        return response();
+      }, { getLocation: inHaifa, extraSources: [storeExtra] }).show(book());
+      await delay();
+
+      assert.deepEqual(bodies, [{ simania_id: 1, source: "goldmund" }]);
+      if (message) {
+        assert.equal(list.querySelector(".where-empty").textContent, `↑${message}${sellersSuffix}`);
+      } else {
+        assert.equal(list.querySelector(".where-place-name").textContent, "חנות בדויה");
+        assert.equal(list.querySelector(".where-type").textContent, "חנות");
+      }
+    }
+  });
+
+  it("renders both sources by distance, and keeps one source when the other fails", async () => {
+    for (const fails of [false, true]) {
+      const { section, list } = fixture();
+      let calls = 0;
+      controller(section, async (_name, body) => {
+        calls += 1;
+        if (body.source !== "goldmund") return ok([place("ספרייה")]);
+        if (fails) throw new Error("failure");
+        return goldmundOk([storePlace()]);
+      }, { getRadiusKm: () => 100, extraSources: [storeExtra] }).show(book());
+      await delay();
+
+      assert.equal(calls, 2);
+      assert.deepEqual(
+        list.querySelectorAll(".where-place-name").map((node) => node.textContent),
+        fails ? ["ספרייה"] : ["ספרייה", "חנות בדויה"],
+      );
+      assert.equal(list.querySelector(".where-empty"), null);
+    }
+  });
+
+  it("makes no call when neither TLV nor an extra source is in range", async () => {
+    const { section, list } = fixture();
+    let calls = 0;
+    controller(section, async () => { calls += 1; return ok([]); }, {
+      coverage: [[320000, 348000]],
+      getLocation: () => ({ label: "מקום בדוי", lat: 30, lng: 35 }),
+      extraSources: [storeExtra],
+    }).show(book());
+    await delay();
+    assert.equal(list.querySelector(".where-empty").textContent, `↑${noneCheckableText(20)}${sellersSuffix}`);
+    assert.equal(calls, 0);
   });
 
   it("keeps the section after the metadata in the shared card", () => {
