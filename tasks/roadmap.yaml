@@ -2446,3 +2446,14 @@ sprints:
         file: tasks/sprint-110-honest-empty/01-honest-empty.md
         stage: 1
         depends_on: []
+  S111-evrit-goldmund:
+    name: Ivrit button opens the book's own product page (home page fallback); Goldmund used-books catalog as a stock source
+    tasks:
+      S111-T1:
+        file: tasks/sprint-111-evrit-goldmund/01-server.md
+        stage: 1
+        depends_on: []
+      S111-T2:
+        file: tasks/sprint-111-evrit-goldmund/02-client.md
+        stage: 2
+        depends_on: [S111-T1]
