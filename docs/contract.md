@@ -445,7 +445,7 @@ For `haifa-libraries` and `tirat-library` the function never calls the catalogs:
 
 Requests older than 1 day are deleted opportunistically.
 
-The stock worker (`scripts/stock-worker.ts`, runbook `docs/stock-worker.md`) runs on the operator's VM in Israel and opens only outbound connections to Supabase. It hears about new rows over Realtime and also checks on start and every 30 seconds. It takes one request at a time through the service-only `claim_stock_request()` RPC (oldest first; unfinished and under 2 minutes old; a claim is retried after 1 minute), looks it up with an honest user agent and a pause between catalog requests, writes the result (`ok` or `unknown`) to `stock_cache`, and sets `done_at`.
+The stock worker (`scripts/stock-worker.ts`, runbook `docs/stock-worker.md`) runs on the operator's VM in Israel and opens only outbound connections to Supabase. It hears about new rows over Realtime and also checks on start and every 30 seconds. It claims requests through the service-only `claim_stock_request()` RPC (oldest first; unfinished and under 2 minutes old; a claim is retried after 1 minute) and looks them up in one lane per catalog, Haifa and Tirat in parallel with at most one in-flight lookup per catalog. It looks each one up with an honest user agent and a pause between catalog requests, writes the result (`ok` or `unknown`) to `stock_cache`, and sets `done_at`.
 
 On `pending`, the client asks again until it gets `ok` or `unknown`, and gives up after about 12 seconds (S112-T3); it then shows "לא הצלחנו לבדוק כרגע" for those rows only. The card and the other sources are never blocked.
 
