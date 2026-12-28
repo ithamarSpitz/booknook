@@ -418,6 +418,32 @@ describe("where-to-get", () => {
     assert.equal(list.querySelector(".where-place-name").textContent, "מלאי מיידי");
   });
 
+  it("keeps a skeleton beside places while another source is still in flight", async () => {
+    const { section, list } = fixture();
+    const delayedSource = {
+      name: "where-to-get",
+      body: { source: "delayed-library" },
+      points: [[320809, 347806]],
+    };
+    let finishDelayed;
+    const delayed = new Promise((resolve) => { finishDelayed = resolve; });
+    controller(section, (_name, body) => (
+      body.source === "delayed-library"
+        ? delayed
+        : Promise.resolve(ok([place("מלאי מיידי")]))
+    ), { extraSources: [delayedSource] }).show(book());
+
+    await delay();
+    assert.equal(list.querySelector(".where-place-name").textContent, "מלאי מיידי");
+    assert.equal(list.querySelectorAll(".where-skeleton").length, 1);
+
+    finishDelayed({ source: "delayed-library", status: "ok", places: [] });
+    await delay();
+    assert.equal(list.querySelectorAll(".where-skeleton").length, 0);
+    assert.equal(list.querySelector(".where-place-name").textContent, "מלאי מיידי");
+    assert.equal(list.querySelector(".where-empty"), null);
+  });
+
   it("cancels a book's pending retries when another book is shown", async () => {
     const { section } = fixture();
     const firstId = Number(true);
