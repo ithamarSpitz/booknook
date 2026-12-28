@@ -2418,3 +2418,10 @@ sprints:
         file: tasks/sprint-106-radius/01-radius-typeahead.md
         stage: 1
         depends_on: []
+  S107-edition-tags:
+    name: TLV lookup ignores Simania edition tags "[...]" in the book title and parenthetical alternate author spellings
+    tasks:
+      S107-T1:
+        file: tasks/sprint-107-edition-tags/01-edition-tags.md
+        stage: 1
+        depends_on: []
