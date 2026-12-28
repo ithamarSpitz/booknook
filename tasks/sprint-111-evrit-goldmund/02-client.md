@@ -47,6 +47,8 @@ No specific book may appear in code, tests or config:
 
 `python3 /home/ubuntu/operator/s55-check-diff.py` must exit 0. Use made-up titles in tests.
 
+If a test outside `allowed_paths` fails, STOP and report.
+
 **Standing rule:** If the spec conflicts with an existing test, STOP and report. Don't change rules to make a test pass. Planner decision (2026-12-28, operator reversed the S108 removal): you may update the test "offers exactly the two store links that have addressable search results" in `tests/web/where-to-get.test.mjs` so that it asserts the three anchors `["steimatzky", "booknet", "evrit"]`, and so that `onlineLinks(book).evrit === EVRIT_HOME`. You may also add `"evrit"` to the anchor names that `fixture()` creates. Every other existing assertion stays as it is.
 
 ## Change
@@ -96,3 +98,12 @@ If an existing `card.test.mjs` assertion counts calls and breaks because of this
 2. `extraSources` with a point in range and TLV `coverage` out of range: only the extra source is called, with `{ simania_id, source: "goldmund" }`. A returned store place renders. An `ok` with `[]` → `emptyText`. A `500` → `notCheckedNowText`.
 3. Both in range: two calls; places from both render. One validated with places and one rejected → the places render with no empty text.
 4. No source in range (TLV coverage and the extra points both far) → `noneCheckableText`, zero calls.
+
+# Acceptance criteria
+
+1. As above. All verification passes, and the HARD RULE check exits 0.
+2. With no `resolveEvrit` or `extraSources`, behaviour and call counts match today's.
+3. **Post-merge, by the planner:** real E2E at 390 px standalone, from HaHotrim with three books:
+   - the Ivrit button opens the book's own product page, or the home page as fallback;
+   - Goldmund shows when it has the book;
+   - otherwise, with Goldmund in range, the empty state is the checked one ("לא נמצא במלאי").

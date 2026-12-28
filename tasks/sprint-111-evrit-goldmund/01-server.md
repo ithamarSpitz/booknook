@@ -4,7 +4,7 @@ stage: 1
 model_class: worker
 timeout_minutes: 75
 review: true
-allow_protected: false
+allow_protected: true
 depends_on: []
 allowed_paths:
   - supabase/migrations/20261228000100_store_sources.sql
@@ -55,6 +55,10 @@ No specific book may appear in code, tests or config:
 - no allow-lists or deny-lists.
 
 `python3 /home/ubuntu/operator/s55-check-diff.py` must exit 0. Use made-up titles and authors in tests.
+
+Protected files: this task may change `docs/contract.md` and `supabase/functions/_shared/types.ts` only as described below. That is the operator-approved interface change for this build.
+
+If a test outside `allowed_paths` fails, STOP and report.
 
 **Standing rule:** If the spec conflicts with an existing test, STOP and report. Don't change rules to make a test pass. Every existing `where-to-get` test (no `source` in the request) must pass unchanged: that request still means the Tel Aviv libraries, with identical behaviour.
 
@@ -165,3 +169,9 @@ The shared steps stay as they are: auth, `simania_id` validation, the edition lo
   - no `source` behaves exactly as before (one representative assertion).
 
 `npm run test:db` resets the shared local stack. That's allowed for this task only.
+
+# Acceptance criteria
+
+1. As above. All verification passes, and the HARD RULE check exits 0.
+2. A request with no `source` behaves exactly as before; every existing test is unchanged and passing.
+3. **Post-merge, by the planner:** both sources are proven against the real services from the local stack.
