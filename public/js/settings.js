@@ -1,6 +1,15 @@
 import { ROUTES } from "./contract.js";
 import { libraryTitle, saveDisplayName } from "./data.js";
-import { CITIES, getLocation, saveLocation } from "./location.js";
+import {
+  CITIES,
+  RADIUS_MAX_KM,
+  RADIUS_MIN_KM,
+  getLocation,
+  getRadiusKm,
+  saveLocation,
+  saveRadiusKm,
+} from "./location.js";
+import { normalizePlaceName, searchLocalities } from "./locality-search.js";
 
 /**
  * @param {string | null | undefined} name
@@ -72,12 +81,18 @@ export async function mount(root, ctx) {
         <p>המרחק מחושב מ: <strong class="settings-location-current"></strong></p>
         <button type="button" class="settings-use-location">להשתמש במיקום שלי</button>
         <label class="settings-field">
-          <span>או לבחור עיר</span>
-          <select class="settings-city">
-            <option value="">בחירת עיר</option>
-            ${CITIES.map((city, index) => `<option value="${index}">${city.label}</option>`).join("")}
-          </select>
+          <span>או לבחור יישוב</span>
+          <input type="text" class="settings-city" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="settings-city-list" autocomplete="off" enterkeyhint="search" placeholder="הקלידו שם יישוב">
+          <ul id="settings-city-list" class="settings-city-list" role="listbox" hidden></ul>
         </label>
+        <div class="settings-radius">
+          <strong>להציג מקומות עד</strong>
+          <div class="settings-radius-controls">
+            <input type="range" class="settings-radius-range" min="1" max="100" step="1" aria-label="מרחק מקסימלי בק״מ">
+            <input type="number" class="settings-radius-number" min="1" max="100" step="1" inputmode="numeric" aria-label="מרחק בק״מ">
+            <span>ק״מ</span>
+          </div>
+        </div>
         <small>המיקום נשמר רק במכשיר הזה.</small>
       </section>
       <button type="button" class="settings-logout">התנתק</button>
@@ -91,15 +106,97 @@ export async function mount(root, ctx) {
   const logoutBtn = root.querySelector(".settings-logout");
   const locationCurrent = root.querySelector(".settings-location-current");
   const useLocationBtn = root.querySelector(".settings-use-location");
-  const citySelect = root.querySelector(".settings-city");
+  const cityInput = root.querySelector(".settings-city");
+  const cityList = root.querySelector(".settings-city-list");
+  const radiusRange = root.querySelector(".settings-radius-range");
+  const radiusNumber = root.querySelector(".settings-radius-number");
+  const localityLoader = ctx.loadLocalities ?? (() => import("./localities.js"));
+  let localityPromise = null;
+  let activeOption = -1;
+  let searchVersion = 0;
+
+  function loadLocalities() {
+    localityPromise ??= Promise.resolve(localityLoader())
+      .then((loaded) => loaded.LOCALITIES ?? loaded);
+    return localityPromise;
+  }
+
+  function closeCityList() {
+    activeOption = -1;
+    if (cityList) cityList.hidden = true;
+    cityInput?.setAttribute("aria-expanded", "false");
+    cityInput?.removeAttribute("aria-activedescendant");
+  }
+
+  function cityOptions() {
+    return cityList ? Array.from(cityList.querySelectorAll(".settings-city-option")) : [];
+  }
+
+  function setActiveOption(index) {
+    const options = cityOptions();
+    if (!options.length) return;
+    activeOption = (index + options.length) % options.length;
+    options.forEach((option, optionIndex) => {
+      const active = optionIndex === activeOption;
+      option.classList.toggle("is-active", active);
+      option.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    cityInput?.setAttribute("aria-activedescendant", options[activeOption].id);
+  }
+
+  function pickLocality(option) {
+    if (!option) return;
+    const location = {
+      label: option.textContent,
+      lat: Number(option.dataset.lat),
+      lng: Number(option.dataset.lng),
+      kind: "city",
+    };
+    if (!saveLocation(location)) return;
+    if (cityInput) cityInput.value = location.label;
+    closeCityList();
+    if (locationCurrent) locationCurrent.textContent = location.label;
+  }
+
+  function renderCityResults(results) {
+    if (!cityList) return;
+    cityList.replaceChildren();
+    activeOption = -1;
+    if (!results.length) {
+      const none = document.createElement("li");
+      none.className = "settings-city-none";
+      none.textContent = "לא נמצא יישוב בשם הזה";
+      cityList.append(none);
+    } else {
+      results.forEach((result, index) => {
+        const option = document.createElement("li");
+        option.className = "settings-city-option";
+        option.setAttribute("role", "option");
+        option.setAttribute("aria-selected", "false");
+        option.id = `settings-city-option-${index}`;
+        option.dataset.lat = String(result.lat);
+        option.dataset.lng = String(result.lng);
+        option.textContent = result.label;
+        cityList.append(option);
+      });
+    }
+    cityList.hidden = false;
+    cityInput?.setAttribute("aria-expanded", "true");
+  }
 
   function showCurrentLocation() {
     const currentLocation = getLocation();
     if (locationCurrent) locationCurrent.textContent = currentLocation.label;
-    const cityIndex = CITIES.findIndex((city) => city.label === currentLocation.label);
-    if (citySelect && cityIndex >= 0) citySelect.value = String(cityIndex);
+    if (cityInput && currentLocation.kind === "city") cityInput.value = currentLocation.label;
   }
   showCurrentLocation();
+
+  function showCurrentRadius() {
+    const radius = String(getRadiusKm());
+    if (radiusRange) radiusRange.value = radius;
+    if (radiusNumber) radiusNumber.value = radius;
+  }
+  showCurrentRadius();
 
   if (nameInput instanceof HTMLInputElement) {
     nameInput.value = displayName;
@@ -167,9 +264,70 @@ export async function mount(root, ctx) {
     }
   }
 
-  function onCityChange() {
-    if (!saveCitySelection(citySelect?.value)) return;
-    showCurrentLocation();
+  function onCityFocus() {
+    void loadLocalities().catch(() => {});
+  }
+
+  async function onCityInput() {
+    const query = cityInput?.value ?? "";
+    const version = ++searchVersion;
+    const enoughLetters = normalizePlaceName(query).replace(/\s/g, "").length >= 2;
+    if (!enoughLetters) closeCityList();
+    try {
+      const localities = await loadLocalities();
+      if (version !== searchVersion || (cityInput?.value ?? "") !== query) return;
+      const results = searchLocalities(query, localities, 8);
+      if (!enoughLetters) closeCityList();
+      else renderCityResults(results);
+    } catch {
+      if (version === searchVersion) closeCityList();
+    }
+  }
+
+  function onCityKeydown(event) {
+    if (event.key === "Escape") {
+      closeCityList();
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Enter") return;
+    const options = cityOptions();
+    if (!options.length || cityList?.hidden) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      pickLocality(options[activeOption < 0 ? 0 : activeOption]);
+      return;
+    }
+    event.preventDefault();
+    if (activeOption < 0) setActiveOption(event.key === "ArrowDown" ? 0 : options.length - 1);
+    else setActiveOption(activeOption + (event.key === "ArrowDown" ? 1 : -1));
+  }
+
+  function onCityPointerdown(event) {
+    const option = event.target?.closest?.(".settings-city-option");
+    if (!option || !cityList?.contains(option)) return;
+    event.preventDefault();
+    pickLocality(option);
+  }
+
+  function onRadiusRangeInput() {
+    if (!radiusRange) return;
+    if (radiusNumber) radiusNumber.value = radiusRange.value;
+    saveRadiusKm(radiusRange.value);
+  }
+
+  function validRadiusNumber() {
+    const value = Number(radiusNumber?.value);
+    return Number.isInteger(value) && value >= RADIUS_MIN_KM && value <= RADIUS_MAX_KM;
+  }
+
+  function onRadiusNumberInput() {
+    if (!validRadiusNumber()) return;
+    if (radiusRange) radiusRange.value = radiusNumber.value;
+    saveRadiusKm(radiusNumber.value);
+  }
+
+  function restoreInvalidRadius() {
+    if (!validRadiusNumber()) showCurrentRadius();
   }
 
   async function onUseLocation() {
@@ -181,13 +339,28 @@ export async function mount(root, ctx) {
 
   form?.addEventListener("submit", onSubmit);
   logoutBtn?.addEventListener("click", onLogout);
-  citySelect?.addEventListener("change", onCityChange);
   useLocationBtn?.addEventListener("click", onUseLocation);
+  cityInput?.addEventListener("focus", onCityFocus);
+  cityInput?.addEventListener("input", onCityInput);
+  cityInput?.addEventListener("keydown", onCityKeydown);
+  cityList?.addEventListener("pointerdown", onCityPointerdown);
+  radiusRange?.addEventListener("input", onRadiusRangeInput);
+  radiusNumber?.addEventListener("input", onRadiusNumberInput);
+  radiusNumber?.addEventListener("change", restoreInvalidRadius);
+  radiusNumber?.addEventListener("blur", restoreInvalidRadius);
 
   return () => {
+    searchVersion += 1;
     form?.removeEventListener("submit", onSubmit);
     logoutBtn?.removeEventListener("click", onLogout);
-    citySelect?.removeEventListener("change", onCityChange);
     useLocationBtn?.removeEventListener("click", onUseLocation);
+    cityInput?.removeEventListener("focus", onCityFocus);
+    cityInput?.removeEventListener("input", onCityInput);
+    cityInput?.removeEventListener("keydown", onCityKeydown);
+    cityList?.removeEventListener("pointerdown", onCityPointerdown);
+    radiusRange?.removeEventListener("input", onRadiusRangeInput);
+    radiusNumber?.removeEventListener("input", onRadiusNumberInput);
+    radiusNumber?.removeEventListener("change", restoreInvalidRadius);
+    radiusNumber?.removeEventListener("blur", restoreInvalidRadius);
   };
 }

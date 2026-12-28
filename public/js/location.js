@@ -26,6 +26,11 @@ export const CITIES = Object.freeze([
 ]);
 
 const STORAGE_KEY = "booknook.location";
+const RADIUS_STORAGE_KEY = "booknook.radius";
+
+export const RADIUS_MIN_KM = 1;
+export const RADIUS_MAX_KM = 100;
+export const DEFAULT_RADIUS_KM = 20;
 
 function validStoredLocation(value) {
   return value && typeof value === "object"
@@ -54,6 +59,31 @@ export function saveLocation(location) {
   };
   try {
     globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(saved));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function getRadiusKm() {
+  try {
+    const value = Number(globalThis.localStorage?.getItem(RADIUS_STORAGE_KEY));
+    if (Number.isInteger(value) && value >= RADIUS_MIN_KM && value <= RADIUS_MAX_KM) {
+      return value;
+    }
+  } catch {
+    // Storage is optional (private browsing and locked-down browsers can reject it).
+  }
+  return DEFAULT_RADIUS_KM;
+}
+
+export function saveRadiusKm(value) {
+  const number = typeof value === "string" && value.trim() === "" ? NaN : Number(value);
+  if (!Number.isFinite(number)) return false;
+  const rounded = Math.round(number);
+  if (rounded < RADIUS_MIN_KM || rounded > RADIUS_MAX_KM) return false;
+  try {
+    globalThis.localStorage?.setItem(RADIUS_STORAGE_KEY, String(rounded));
     return true;
   } catch {
     return false;

@@ -1,7 +1,11 @@
 import { FUNCTIONS } from "./contract.js";
+import { getRadiusKm as readRadiusKm } from "./location.js";
 
 const CACHE_MS = 10 * 60 * 1000;
-const EMPTY_TEXT = "לא נמצא במלאי בסביבתך. אפשר להשיג אותו דרך הכפתורים באינטרנט למעלה.";
+
+export function emptyText(radius) {
+  return `לא נמצא במלאי במרחק ${radius} ק״מ ממך. אפשר להשיג אותו דרך הכפתורים באינטרנט למעלה`;
+}
 
 export function searchTitle(title) {
   return String(title ?? "")
@@ -125,6 +129,7 @@ function iconLink(label, href, icon, external = false) {
 export function createWhereToGet(sectionEl, {
   callFunction,
   getLocation,
+  getRadiusKm = readRadiusKm,
   timeoutMs = 3500,
   now = () => Date.now(),
 }) {
@@ -182,7 +187,7 @@ export function createWhereToGet(sectionEl, {
     }
   }
 
-  function renderEmpty() {
+  function renderEmpty(book, radius) {
     clearLists();
     const empty = document.createElement("div");
     empty.className = "where-empty";
@@ -190,14 +195,31 @@ export function createWhereToGet(sectionEl, {
     icon.setAttribute("aria-hidden", "true");
     icon.textContent = "↑";
     const text = document.createElement("span");
-    text.textContent = EMPTY_TEXT;
+    text.textContent = emptyText(radius);
+    const sellersHref = onlineLinks(book).simania;
+    if (sellersHref) {
+      text.append(document.createTextNode(", או "));
+      const sellers = document.createElement("a");
+      sellers.className = "where-empty-sellers";
+      sellers.target = "_blank";
+      sellers.rel = "noopener";
+      sellers.href = sellersHref;
+      sellers.textContent = "לראות אצל אילו מוכרים יש את הספר";
+      text.append(sellers, document.createTextNode("."));
+    } else {
+      text.append(document.createTextNode("."));
+    }
     empty.append(icon, text);
     list.append(empty);
   }
 
-  function renderPlaces(target, places, from) {
+  function placesInRange(places, from, radius) {
+    return sortByDistance(places, from).filter((place) => place.distanceKm <= radius);
+  }
+
+  function renderPlaces(target, places, from, radius) {
     target.replaceChildren();
-    for (const place of sortByDistance(places, from)) {
+    for (const place of placesInRange(places, from, radius)) {
       const item = document.createElement("li");
       item.className = "where-place";
 
@@ -214,10 +236,13 @@ export function createWhereToGet(sectionEl, {
       const second = document.createElement("div");
       second.className = "where-place-line";
       const detail = document.createElement("small");
-      detail.append(document.createTextNode(`${place.address} · `));
+      const address = document.createElement("span");
+      address.className = "where-address";
+      address.textContent = place.address;
       const distance = document.createElement("bdi");
+      distance.className = "where-distance";
       distance.textContent = formatDistance(place.distanceKm);
-      detail.append(distance);
+      detail.append(address, document.createTextNode(" · "), distance);
       const icons = document.createElement("span");
       icons.className = "where-icons";
       if (place.phone) {
@@ -247,26 +272,27 @@ export function createWhereToGet(sectionEl, {
   function show(book) {
     const mine = ++token;
     const from = getLocation();
+    const radius = getRadiusKm();
     sectionEl.hidden = false;
     fillOnline(book);
-    if (caption) caption.textContent = from.label;
+    if (caption) caption.textContent = `${from.label} · עד ${radius} ק״מ`;
     for (const view of sourceViews) skeletons(view.list);
 
     const simaniaId = Number(book?.simania_id);
     if (!Number.isFinite(simaniaId) || simaniaId <= 0) {
-      renderEmpty();
+      renderEmpty(book, radius);
       return;
     }
 
     const cached = cache.get(simaniaId);
     if (cached && now() - cached.at < CACHE_MS) {
-      const allPlaces = sourceViews.flatMap((view) => {
+      const allPlacesInRange = sourceViews.flatMap((view) => {
         const result = cached.results.find((entry) => entry.source === view.source.name);
         const places = result?.places ?? [];
-        renderPlaces(view.list, places, from);
-        return places;
+        renderPlaces(view.list, places, from, radius);
+        return placesInRange(places, from, radius);
       });
-      if (!allPlaces.length) renderEmpty();
+      if (!allPlacesInRange.length) renderEmpty(book, radius);
       return;
     }
 
@@ -296,9 +322,11 @@ export function createWhereToGet(sectionEl, {
           } finally {
             state.settled = true;
             if (mine !== token) return;
-            if (state.validated) renderPlaces(state.list, state.places, from);
+            if (state.validated) renderPlaces(state.list, state.places, from, radius);
             else state.list.replaceChildren();
-            const allPlaces = states.flatMap((entry) => entry.places);
+            const allPlacesInRange = states.flatMap((entry) => (
+              placesInRange(entry.places, from, radius)
+            ));
             if (states.every((entry) => entry.settled)) {
               if (states.every((entry) => entry.validated)) {
                 cache.set(simaniaId, {
@@ -309,7 +337,7 @@ export function createWhereToGet(sectionEl, {
                   })),
                 });
               }
-              if (!allPlaces.length) renderEmpty();
+              if (!allPlacesInRange.length) renderEmpty(book, radius);
             }
           }
         })();

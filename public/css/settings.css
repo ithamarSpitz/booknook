@@ -33,8 +33,7 @@
   font-size: 14px;
 }
 
-.settings-field input,
-.settings-field select {
+.settings-field input {
   font: inherit;
   padding: 11px 14px;
   border: 1.5px solid #d6cfc2;
@@ -43,8 +42,7 @@
   color: var(--ink);
 }
 
-.settings-field input:focus-visible,
-.settings-field select:focus-visible {
+.settings-field input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -139,6 +137,78 @@
 .settings-use-location:disabled {
   opacity: 0.65;
   cursor: wait;
+}
+
+.settings-city-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1.5px solid #d6cfc2;
+  border-radius: 10px;
+  background: #fff;
+  list-style: none;
+}
+
+.settings-city-list[hidden] {
+  display: none;
+}
+
+.settings-city-option,
+.settings-city-none {
+  box-sizing: border-box;
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  padding: 8px 14px;
+}
+
+.settings-city-option {
+  cursor: pointer;
+}
+
+.settings-city-option + .settings-city-option {
+  border-top: 1px solid #eee2cc;
+}
+
+.settings-city-option.is-active {
+  background: #f3e6c8;
+}
+
+.settings-city-none {
+  color: #81684e;
+}
+
+.settings-radius {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: #6b4a2a;
+  font-size: 14px;
+}
+
+.settings-radius-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.settings-radius-range {
+  min-width: 0;
+  width: 100%;
+}
+
+.settings-radius-number {
+  flex: 0 0 72px;
+  box-sizing: border-box;
+  width: 72px;
+  padding: 8px;
+  border: 1.5px solid #d6cfc2;
+  border-radius: 10px;
+  font: inherit;
+  color: var(--ink);
+  background: #fff;
 }
 
 @media (prefers-reduced-motion: reduce) {

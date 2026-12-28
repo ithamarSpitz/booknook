@@ -4,6 +4,7 @@ import { afterEach, describe, it } from "node:test";
 import {
   createWhereToGet,
   distanceKm,
+  emptyText,
   formatDistance,
   onlineLinks,
   searchAuthor,
@@ -11,7 +12,6 @@ import {
   sortByDistance,
 } from "../../public/js/where-to-get.js";
 
-const EMPTY_TEXT = "לא נמצא במלאי בסביבתך. אפשר להשיג אותו דרך הכפתורים באינטרנט למעלה.";
 const savedDocument = globalThis.document;
 
 afterEach(() => {
@@ -109,7 +109,7 @@ function fixture() {
   const caption = element("span", "where-location-label");
   const list = element("ul", "where-list");
   section.append(online, simania, caption, list);
-  return { section, online, simania, list };
+  return { section, online, simania, caption, list };
 }
 
 function book(patch = {}) {
@@ -165,7 +165,7 @@ describe("where-to-get", () => {
     assert.equal(links[1].href, `https://www.booknet.co.il/%D7%97%D7%99%D7%A4%D7%95%D7%A9?q=${titleQuery}`);
     assert.equal(links[2].href, `https://www.e-vrit.co.il/?search=${titleQuery}`);
     assert.equal(simania.hidden, true);
-    assert.equal(list.querySelector(".where-empty").textContent, `↑${EMPTY_TEXT}`);
+    assert.equal(list.querySelector(".where-empty").textContent, `↑${emptyText(20)}.`);
     assert.equal(calls, 0);
   });
 
@@ -240,11 +240,83 @@ describe("where-to-get", () => {
     assert.equal(cards[2].querySelector(".where-type").textContent, "חנות");
   });
 
+  it("filters fresh places by radius and keeps distance in its own line-two element", async () => {
+    const { section, list, caption } = fixture();
+    const places = [
+      place("קרוב", { lat: 32.108 }),
+      place("רחוק", { lat: 32.351 }),
+    ];
+    controller(section, async () => ok(places), { getRadiusKm: () => 5 }).show(book());
+    await delay();
+
+    const cards = list.querySelectorAll(".where-place");
+    assert.deepEqual(cards.map((card) => card.querySelector(".where-place-name").textContent), ["קרוב"]);
+    assert.equal(caption.textContent, "תל אביב · עד 5 ק״מ");
+    assert.equal(cards[0].querySelector(".where-address").textContent, "כתובת קרוב");
+    assert.match(cards[0].querySelector(".where-distance").textContent, /ק״מ/);
+    assert.equal(
+      cards[0].querySelector("small").textContent,
+      `${cards[0].querySelector(".where-address").textContent} · ${cards[0].querySelector(".where-distance").textContent}`,
+    );
+  });
+
+  it("shows the radius empty state and sellers link only for a positive Simania id", async () => {
+    const positive = book();
+    const first = fixture();
+    controller(first.section, async () => ok([
+      place("מחוץ לטווח", { lat: 32.351 }),
+    ]), { getRadiusKm: () => 5 }).show(positive);
+    await delay();
+
+    const positiveEmpty = first.list.querySelector(".where-empty");
+    assert.equal(
+      positiveEmpty.textContent,
+      `↑${emptyText(5)}, או לראות אצל אילו מוכרים יש את הספר.`,
+    );
+    const sellers = positiveEmpty.querySelector(".where-empty-sellers");
+    assert.equal(sellers.href, onlineLinks(positive).simania);
+    assert.equal(sellers.target, "_blank");
+    assert.equal(sellers.rel, "noopener");
+
+    const second = fixture();
+    controller(second.section, async () => ok([]), { getRadiusKm: () => 5 })
+      .show(book({ simania_id: 0 }));
+    assert.equal(second.list.querySelector(".where-empty").textContent, `↑${emptyText(5)}.`);
+    assert.equal(second.list.querySelector(".where-empty-sellers"), null);
+  });
+
+  it("filters the cached unfiltered places using the current radius", async () => {
+    const { section, list } = fixture();
+    let radius = 100;
+    let calls = 0;
+    const where = controller(section, async () => {
+      calls += 1;
+      return ok([
+        place("קרוב", { lat: 32.108 }),
+        place("רחוק", { lat: 32.351 }),
+      ]);
+    }, { getRadiusKm: () => radius });
+
+    where.show(book());
+    await delay();
+    assert.equal(list.querySelectorAll(".where-place").length, 2);
+    radius = 5;
+    where.show(book());
+    assert.deepEqual(
+      list.querySelectorAll(".where-place-name").map((node) => node.textContent),
+      ["קרוב"],
+    );
+    assert.equal(calls, 1);
+  });
+
   it("shows the exact empty state for a validated response with no places", async () => {
     const { section, list } = fixture();
     controller(section, async () => ok([])).show(book());
     await delay();
-    assert.equal(list.querySelector(".where-empty").textContent, `↑${EMPTY_TEXT}`);
+    assert.equal(
+      list.querySelector(".where-empty").textContent,
+      `↑${emptyText(20)}, או לראות אצל אילו מוכרים יש את הספר.`,
+    );
   });
 
   it("treats rejection, timeout, unknown, and malformed data as uncached empty results", async () => {
@@ -264,7 +336,10 @@ describe("where-to-get", () => {
       }, { timeoutMs: 5 });
       assert.doesNotThrow(() => where.show(book()));
       await delay(12);
-      assert.equal(list.querySelector(".where-empty").textContent, `↑${EMPTY_TEXT}`);
+      assert.equal(
+        list.querySelector(".where-empty").textContent,
+        `↑${emptyText(20)}, או לראות אצל אילו מוכרים יש את הספר.`,
+      );
 
       where.show(book());
       await delay(12);
