@@ -3,12 +3,29 @@ import { FUNCTIONS } from "./contract.js";
 const CACHE_MS = 10 * 60 * 1000;
 const EMPTY_TEXT = "לא נמצא במלאי בסביבתך. אפשר להשיג אותו דרך הכפתורים באינטרנט למעלה.";
 
+export function searchTitle(title) {
+  return String(title ?? "")
+    .trim()
+    .replace(/\[[^\]]*\]|\([^)]*\)/g, "")
+    .split(/ : | \/ | ; /, 1)[0]
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function searchAuthor(author) {
+  return String(author ?? "")
+    .replace(/\([^)]*\)/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function onlineLinks(book) {
-  const query = encodeURIComponent(`${book?.title ?? ""} ${book?.author ?? ""}`.trim());
+  const title = searchTitle(book?.title);
+  const titleAndAuthor = `${title} ${searchAuthor(book?.author)}`.trim();
   return {
-    steimatzky: `https://www.steimatzky.co.il/catalogsearch/result/?q=${query}`,
-    booknet: `https://www.booknet.co.il/%D7%97%D7%99%D7%A4%D7%95%D7%A9?q=${query}`,
-    evrit: `https://www.e-vrit.co.il/search?q=${query}`,
+    steimatzky: `https://www.steimatzky.co.il/catalogsearch/result/?q=${encodeURIComponent(titleAndAuthor)}`,
+    booknet: `https://www.booknet.co.il/%D7%97%D7%99%D7%A4%D7%95%D7%A9?q=${encodeURIComponent(title)}`,
+    evrit: `https://www.e-vrit.co.il/?search=${encodeURIComponent(title)}`,
     simania: Number(book?.simania_id) > 0
       ? `https://simania.co.il/bookdetails.php?item_id=${book.simania_id}`
       : null,
@@ -208,7 +225,7 @@ export function createWhereToGet(sectionEl, {
         if (digits) icons.append(iconLink("חיוג", `tel:${digits}`, "call"));
       }
       if (place.website) icons.append(iconLink("אתר", place.website, "website", true));
-      const destination = `${place.lat},${place.lng}`;
+      const destination = encodeURIComponent(`${place.name}, ${place.address}`);
       icons.append(iconLink(
         "ניווט",
         `https://www.google.com/maps/dir/?api=1&destination=${destination}`,
