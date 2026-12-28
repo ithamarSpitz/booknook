@@ -2425,3 +2425,10 @@ sprints:
         file: tasks/sprint-107-edition-tags/01-edition-tags.md
         stage: 1
         depends_on: []
+  S108-ivrit-locality:
+    name: Remove the Ivrit button (no linkable search page); locality type-ahead matches multi-word queries mid-name
+    tasks:
+      S108-T1:
+        file: tasks/sprint-108-ivrit-locality/01-ivrit-locality.md
+        stage: 1
+        depends_on: []
