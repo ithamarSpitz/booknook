@@ -2498,3 +2498,10 @@ sprints:
         file: tasks/sprint-114-used-stores/03-client.md
         stage: 3
         depends_on: [S114-T2]
+  S115-booksefer-edition:
+    name: Booksefer lookup ignores Simania edition labels in titles
+    tasks:
+      S115-T1:
+        file: tasks/sprint-115-booksefer-edition/01-edition-title.md
+        stage: 1
+        depends_on: []
