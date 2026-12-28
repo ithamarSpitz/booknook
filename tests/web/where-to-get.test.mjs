@@ -100,7 +100,7 @@ function fixture() {
 
   const section = element("section", "bk-where");
   const online = element("div", "where-online-links");
-  for (const name of ["steimatzky", "booknet", "evrit"]) {
+  for (const name of ["steimatzky", "booknet"]) {
     const link = element("a");
     link.dataset.online = name;
     online.append(link);
@@ -163,7 +163,6 @@ describe("where-to-get", () => {
     const links = online.querySelectorAll("[data-online]");
     assert.equal(links[0].href, `https://www.steimatzky.co.il/catalogsearch/result/?q=${titleAndAuthorQuery}`);
     assert.equal(links[1].href, `https://www.booknet.co.il/%D7%97%D7%99%D7%A4%D7%95%D7%A9?q=${titleQuery}`);
-    assert.equal(links[2].href, `https://www.e-vrit.co.il/?search=${titleQuery}`);
     assert.equal(simania.hidden, true);
     assert.equal(list.querySelector(".where-empty").textContent, `↑${emptyText(20)}.`);
     assert.equal(calls, 0);
@@ -193,7 +192,15 @@ describe("where-to-get", () => {
       links.booknet,
       `https://www.booknet.co.il/%D7%97%D7%99%D7%A4%D7%95%D7%A9?q=${titleQuery}`,
     );
-    assert.equal(links.evrit, `https://www.e-vrit.co.il/?search=${titleQuery}`);
+  });
+
+  it("offers exactly the two store links that have addressable search results", () => {
+    assert.equal(Object.hasOwn(onlineLinks(book()), "evrit"), false);
+    const html = readFileSync(new URL("../../public/index.html", import.meta.url), "utf8");
+    assert.deepEqual(
+      [...html.matchAll(/data-online="([^"]+)"/g)].map((match) => match[1]),
+      ["steimatzky", "booknet"],
+    );
   });
 
   it("shows two skeleton cards before starting the lookup in a macrotask", async () => {

@@ -29,7 +29,6 @@ export function onlineLinks(book) {
   return {
     steimatzky: `https://www.steimatzky.co.il/catalogsearch/result/?q=${encodeURIComponent(titleAndAuthor)}`,
     booknet: `https://www.booknet.co.il/%D7%97%D7%99%D7%A4%D7%95%D7%A9?q=${encodeURIComponent(title)}`,
-    evrit: `https://www.e-vrit.co.il/?search=${encodeURIComponent(title)}`,
     simania: Number(book?.simania_id) > 0
       ? `https://simania.co.il/bookdetails.php?item_id=${book.simania_id}`
       : null,

@@ -33,6 +33,27 @@ describe("locality search", () => {
     assert.equal(normalizePlaceName("כָּרֶם"), "כרמ");
   });
 
+  it("matches a multi-word query that starts at a word inside the name", () => {
+    const names = [
+      ["אלפא-גבעת בדויה", 320000, 340000],
+      ["גבעת בדה", 320001, 340001],
+    ];
+    const labels = (query) => searchLocalities(query, names).map(({ label }) => label);
+    // Tier 2 outranks the shorter tier 3 name.
+    assert.deepEqual(labels("גבעת בדויה"), ["אלפא-גבעת בדויה", "גבעת בדה"]);
+    // Tier 4 ranks after the tier 3 name.
+    assert.deepEqual(labels("גיבעת בדויה"), ["גבעת בדה", "אלפא-גבעת בדויה"]);
+    assert.deepEqual(labels("בעת בדויה"), []);
+  });
+
+  it("skips skeleton tiers when the query skeleton is empty", () => {
+    assert.deepEqual(searchLocalities("וי", list), []);
+    assert.deepEqual(
+      searchLocalities("וי", [...list, ["אלפא ויבדוי", 320000, 340000]]).map(({ label }) => label),
+      ["אלפא ויבדוי"],
+    );
+  });
+
   it("orders tiers before name length and applies the limit", () => {
     const tiered = [
       ["נחל", 320000, 340000],
