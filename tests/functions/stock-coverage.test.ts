@@ -1,9 +1,12 @@
 import { assertEquals } from "jsr:@std/assert";
 import {
   GOLDMUND_POINTS,
+  HAIFA_LIBRARY_POINTS,
+  TIRAT_LIBRARY_POINTS,
   TLV_LIBRARY_POINTS,
 } from "../../public/js/stock-coverage.js";
 import { GOLDMUND_PLACE } from "../../supabase/functions/_shared/goldmund.ts";
+import { BRANCHES } from "../../supabase/functions/_shared/haifa-catalog.ts";
 import { TLV_LIBRARIES } from "../../supabase/functions/_shared/tlv-libraries.ts";
 
 Deno.test("browser coverage points match the server library list", () => {
@@ -15,6 +18,21 @@ Deno.test("browser coverage points match the server library list", () => {
     );
   });
 });
+
+for (const [source, points] of [
+  ["haifa-libraries", HAIFA_LIBRARY_POINTS],
+  ["tirat-library", TIRAT_LIBRARY_POINTS],
+] as const) {
+  Deno.test(`browser coverage points match the server ${source} branch list`, () => {
+    assertEquals(points.length, BRANCHES[source].length);
+    BRANCHES[source].forEach((branch, index) => {
+      assertEquals(
+        [...points[index]],
+        [Math.round(branch.lat * 1e4), Math.round(branch.lng * 1e4)],
+      );
+    });
+  });
+}
 
 Deno.test("browser Goldmund point matches the server store", () => {
   assertEquals(GOLDMUND_POINTS.map((point) => [...point]), [[
