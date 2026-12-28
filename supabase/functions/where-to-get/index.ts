@@ -1,6 +1,7 @@
 import { requireUser, serviceClient } from "../_shared/db.ts";
 import {
   authorSearchWord,
+  bookTitleForSearch,
   inStockCodes,
   placesFor,
 } from "../_shared/stock.ts";
@@ -62,7 +63,7 @@ async function timedFetch(
 function searchQuery(book: Book): string {
   // Commas and semicolons separate Primo query clauses.
   const clean = (value: string) => value.replace(/[,;]/g, " ");
-  const title = `title,contains,${clean(book.title)},AND`;
+  const title = `title,contains,${clean(bookTitleForSearch(book.title))},AND`;
   const author = clean(authorSearchWord(book.author));
   return author ? `${title};creator,contains,${author},AND` : title;
 }

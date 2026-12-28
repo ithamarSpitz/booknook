@@ -12,6 +12,17 @@ type Book = { title: string; author: string | null };
 
 const NIQQUD = /[\u0591-\u05bd\u05bf-\u05c2\u05c4\u05c5\u05c7]/g;
 
+export function bookTitleForSearch(title: string): string {
+  return title.replace(/\[[^\]]*\]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+export function bookAuthorForSearch(author: string | null): string {
+  return String(author ?? "")
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function normTitle(value: unknown): string {
   return String(value ?? "")
     .replace(NIQQUD, "")
@@ -34,13 +45,15 @@ function hasTwoLetters(word: string): boolean {
 
 /** The author's last normalized word, used to check a document's credits. */
 export function authorKey(author: string | null): string {
-  const lastWord = normTitle(author).split(" ").filter(Boolean).at(-1) ?? "";
+  const lastWord = normTitle(bookAuthorForSearch(author)).split(" ").filter(
+    Boolean,
+  ).at(-1) ?? "";
   return hasTwoLetters(lastWord) ? lastWord : "";
 }
 
 /** The author's last word as sent to Primo: an inner geresh is part of the token. */
 export function authorSearchWord(author: string | null): string {
-  const lastWord = String(author ?? "")
+  const lastWord = bookAuthorForSearch(author)
     .replace(NIQQUD, "")
     .trim()
     .split(/\s+/)
@@ -52,7 +65,10 @@ export function authorSearchWord(author: string | null): string {
 
 export function matchesBook(doc: PrimoDoc, book: Book): boolean {
   const title = strings(doc?.pnx?.display?.title)[0];
-  if (!title || normTitle(title) !== normTitle(book.title)) return false;
+  if (
+    !title ||
+    normTitle(title) !== normTitle(bookTitleForSearch(book.title))
+  ) return false;
   if (!book.author?.trim()) return true;
   const lastWord = authorKey(book.author);
   if (!lastWord) return false;
