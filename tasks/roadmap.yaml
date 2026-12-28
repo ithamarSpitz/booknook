@@ -2411,3 +2411,10 @@ sprints:
         file: tasks/sprint-105-link-fixes/01-link-fixes.md
         stage: 1
         depends_on: []
+  S106-radius:
+    name: Radius slider + number (1-100, default 20), Israel-wide locality type-ahead (bundled data.gov.il), radius filter, empty state with Simania sellers link, distance never truncated
+    tasks:
+      S106-T1:
+        file: tasks/sprint-106-radius/01-radius-typeahead.md
+        stage: 1
+        depends_on: []
