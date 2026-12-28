@@ -1,5 +1,6 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { HttpError } from "../../supabase/functions/_shared/utils.ts";
+import { GOLDMUND_PLACE } from "../../supabase/functions/_shared/goldmund.ts";
 import {
   createHandler,
   lookupTlvLibraries,
@@ -9,13 +10,24 @@ type CacheRow = {
   key: string;
   status: "ok" | "unknown";
   places: unknown[];
+  url?: string | null;
   fetched_at: string;
+};
+type CatalogRow = {
+  source: string;
+  items: Array<[string, string]>;
+  fetched_at: string | null;
 };
 type State = {
   editions: Map<number, { title: string; author: string | null }>;
   cache: Map<string, CacheRow>;
   lookups: Array<{ user_id: string; at: string }>;
   cacheWrites: number;
+  catalog: CatalogRow | null;
+  catalogWrites: number;
+  claimResult: boolean;
+  claimCalls: number;
+  admissionCalls: number;
 };
 
 class Query {
@@ -23,9 +35,11 @@ class Query {
   #filters: Array<[string, string, unknown]> = [];
   #value: Record<string, unknown> | null = null;
   #count = false;
+  #columns = "";
 
   constructor(private state: State, private table: string) {}
-  select(_columns?: string, options?: { count?: string; head?: boolean }) {
+  select(columns?: string, options?: { count?: string; head?: boolean }) {
+    this.#columns = columns ?? "";
     this.#count = options?.count === "exact";
     return this;
   }
@@ -88,6 +102,17 @@ class Query {
         ?.[2] as string;
       return { data: this.state.cache.get(key) ?? null, error: null };
     }
+    if (this.table === "store_catalogs") {
+      if (this.#mode === "upsert") {
+        this.state.catalog = this.#value as CatalogRow;
+        this.state.catalogWrites++;
+        return { data: null, error: null };
+      }
+      if (!this.state.catalog) return { data: null, error: null };
+      return this.#columns === "fetched_at"
+        ? { data: { fetched_at: this.state.catalog.fetched_at }, error: null }
+        : { data: this.state.catalog, error: null };
+    }
     if (this.#mode === "insert") {
       this.state.lookups.push({
         user_id: String(this.#value?.user_id),
@@ -120,14 +145,25 @@ function state(ids = [101]): State {
     cache: new Map(),
     lookups: [],
     cacheWrites: 0,
+    catalog: null,
+    catalogWrites: 0,
+    claimResult: false,
+    claimCalls: 0,
+    admissionCalls: 0,
   };
 }
 
 function database(value: State) {
   return {
     from: (table: string) => new Query(value, table),
-    rpc: (name: string, args: { p_user_id: string }) => {
+    rpc: (name: string, args: { p_user_id?: string; p_source?: string }) => {
+      if (name === "claim_store_catalog_refresh") {
+        assertEquals(args.p_source, "goldmund");
+        value.claimCalls++;
+        return Promise.resolve({ data: value.claimResult, error: null });
+      }
       assertEquals(name, "acquire_stock_lookup");
+      value.admissionCalls++;
       const tenMinutesAgo = new Date(currentTime - 10 * 60 * 1000)
         .toISOString();
       const oneMinuteAgo = new Date(currentTime - 60 * 1000).toISOString();
@@ -141,7 +177,7 @@ function database(value: State) {
         return Promise.resolve({ data: false, error: null });
       }
       value.lookups.push({
-        user_id: args.p_user_id,
+        user_id: String(args.p_user_id),
         at: new Date(currentTime).toISOString(),
       });
       return Promise.resolve({ data: true, error: null });
@@ -149,14 +185,17 @@ function database(value: State) {
   };
 }
 
-function request(simaniaId: unknown = 101) {
+function request(simaniaId: unknown = 101, source?: unknown) {
   return new Request("http://local/where-to-get", {
     method: "POST",
     headers: {
       "content-type": "application/json",
       authorization: "Bearer test",
     },
-    body: JSON.stringify({ simania_id: simaniaId }),
+    body: JSON.stringify({
+      simania_id: simaniaId,
+      ...(source === undefined ? {} : { source }),
+    }),
   });
 }
 
@@ -462,11 +501,19 @@ Deno.test("where-to-get treats null holdings, delivery and credits as absent", a
     return Response.json({
       docs: [
         {
-          pnx: { display: { title: ["ספר לדוגמה 101"], creator: ["בדויה, נועה"] } },
+          pnx: {
+            display: { title: ["ספר לדוגמה 101"], creator: ["בדויה, נועה"] },
+          },
           delivery: { holding: null },
         },
         {
-          pnx: { display: { title: ["ספר לדוגמה 101"], creator: null, contributor: null } },
+          pnx: {
+            display: {
+              title: ["ספר לדוגמה 101"],
+              creator: null,
+              contributor: null,
+            },
+          },
           delivery: null,
         },
         {
@@ -474,7 +521,9 @@ Deno.test("where-to-get treats null holdings, delivery and credits as absent", a
           delivery: { holding: [] },
         },
         {
-          pnx: { display: { title: ["ספר לדוגמה 101"], creator: ["בדויה, נועה"] } },
+          pnx: {
+            display: { title: ["ספר לדוגמה 101"], creator: ["בדויה, נועה"] },
+          },
           delivery: {
             holding: [{
               libraryCode: "SZ",
@@ -507,11 +556,9 @@ Deno.test("where-to-get treats wrongly typed credits as unknown", async () => {
   let calls = 0;
   const fetcher = (async () => {
     calls++;
-    return calls === 1
-      ? Response.json("synthetic-jwt")
-      : Response.json({
-        docs: [{ pnx: { display: { title: ["ספר לדוגמה 101"], creator: 7 } } }],
-      });
+    return calls === 1 ? Response.json("synthetic-jwt") : Response.json({
+      docs: [{ pnx: { display: { title: ["ספר לדוגמה 101"], creator: 7 } } }],
+    });
   }) as typeof fetch;
   const response = await createHandler({
     requireUser: async () => "user-one",
@@ -669,4 +716,227 @@ Deno.test("where-to-get omits the creator clause without a usable author", async
     assertEquals(search.get("mode"), "advanced");
     assertEquals(search.get("limit"), "20");
   }
+});
+
+Deno.test("where-to-get rejects an unknown source and defaults to TLV", async () => {
+  currentTime = Date.parse("2026-12-28T10:00:00Z");
+  const value = state();
+  const handler = createHandler({
+    requireUser: async () => "user-one",
+    serviceClient: () => database(value) as never,
+    lookup: async () => ({ status: "ok", places: [] }),
+    now: () => currentTime,
+  });
+  assertEquals((await handler(request(101, "other"))).status, 400);
+  const response = await handler(request());
+  assertEquals(await response.json(), {
+    source: "tlv-libraries",
+    status: "ok",
+    places: [],
+  });
+});
+
+Deno.test("where-to-get serves an evrit cache hit without admission or lookup", async () => {
+  currentTime = Date.parse("2026-12-28T10:00:00Z");
+  const value = state();
+  value.cache.set("evrit:101", {
+    key: "evrit:101",
+    status: "ok",
+    places: [],
+    url: "https://www.e-vrit.co.il/product/7101/",
+    fetched_at: new Date(currentTime - 60_000).toISOString(),
+  });
+  let lookups = 0;
+  const response = await createHandler({
+    requireUser: async () => "user-one",
+    serviceClient: () => database(value) as never,
+    lookupEvrit: async () => {
+      lookups++;
+      return { status: "ok", url: null };
+    },
+    now: () => currentTime,
+  })(request(101, "evrit"));
+  assertEquals(await response.json(), {
+    source: "evrit",
+    status: "ok",
+    places: [],
+    url: "https://www.e-vrit.co.il/product/7101/",
+  });
+  assertEquals(value.admissionCalls, 0);
+  assertEquals(lookups, 0);
+});
+
+Deno.test("where-to-get admits, resolves, and caches an evrit miss with its URL", async () => {
+  currentTime = Date.parse("2026-12-28T10:01:00Z");
+  const value = state();
+  let lookups = 0;
+  const url = "https://www.e-vrit.co.il/product/7102/";
+  const response = await createHandler({
+    requireUser: async () => "user-one",
+    serviceClient: () => database(value) as never,
+    lookupEvrit: async () => {
+      lookups++;
+      return { status: "ok", url };
+    },
+    now: () => currentTime,
+  })(request(101, "evrit"));
+  assertEquals((await response.json()).url, url);
+  assertEquals(value.admissionCalls, 1);
+  assertEquals(lookups, 1);
+  assertEquals(value.cache.get("evrit:101")?.url, url);
+  assertEquals(value.cache.get("evrit:101")?.places, []);
+});
+
+Deno.test("where-to-get does not resolve or cache evrit when admission is rejected", async () => {
+  currentTime = Date.parse("2026-12-28T10:02:00Z");
+  const value = state();
+  value.lookups = Array.from({ length: 20 }, () => ({
+    user_id: "user-one",
+    at: new Date(currentTime).toISOString(),
+  }));
+  let lookups = 0;
+  const response = await createHandler({
+    requireUser: async () => "user-one",
+    serviceClient: () => database(value) as never,
+    lookupEvrit: async () => {
+      lookups++;
+      return { status: "ok", url: null };
+    },
+    now: () => currentTime,
+  })(request(101, "evrit"));
+  assertEquals(await response.json(), {
+    source: "evrit",
+    status: "unknown",
+    places: [],
+    url: null,
+  });
+  assertEquals(lookups, 0);
+  assertEquals(value.cacheWrites, 0);
+});
+
+function syntheticCatalog(match = true): Array<[string, string]> {
+  const items: Array<[string, string]> = Array.from(
+    { length: 1000 },
+    (_, index) => [`כותרת מומצאת ${index}`, "יוצר בדוי"],
+  );
+  if (match) items[0] = ["ספר לדוגמה 101", "בדויה, נועה"];
+  return items;
+}
+
+Deno.test("where-to-get uses a fresh Goldmund catalog without claim, fetch, or admission", async () => {
+  currentTime = Date.parse("2026-12-28T11:00:00Z");
+  const value = state();
+  value.catalog = {
+    source: "goldmund",
+    items: syntheticCatalog(),
+    fetched_at: new Date(currentTime - 60_000).toISOString(),
+  };
+  let fetches = 0;
+  const response = await createHandler({
+    requireUser: async () => "user-one",
+    serviceClient: () => database(value) as never,
+    fetch: (async () => {
+      fetches++;
+      return Response.json([]);
+    }) as typeof fetch,
+    now: () => currentTime,
+  })(request(101, "goldmund"));
+  assertEquals((await response.json()).places, [GOLDMUND_PLACE]);
+  assertEquals(value.claimCalls, 0);
+  assertEquals(value.admissionCalls, 0);
+  assertEquals(fetches, 0);
+});
+
+Deno.test("where-to-get refreshes a stale Goldmund catalog after winning the claim", async () => {
+  currentTime = Date.parse("2026-12-28T12:00:00Z");
+  const value = state();
+  value.catalog = {
+    source: "goldmund",
+    items: syntheticCatalog(false),
+    fetched_at: new Date(currentTime - 25 * 60 * 60 * 1000).toISOString(),
+  };
+  value.claimResult = true;
+  let userAgent: string | null = null;
+  const response = await createHandler({
+    requireUser: async () => "user-one",
+    serviceClient: () => database(value) as never,
+    fetch: (async (_input, init) => {
+      userAgent = new Headers(init?.headers).get("User-Agent");
+      return Response.json(
+        syntheticCatalog().map(([title, author]) => ({ title, author })),
+      );
+    }) as typeof fetch,
+    now: () => currentTime,
+  })(request(101, "goldmund"));
+  assertEquals((await response.json()).places, [GOLDMUND_PLACE]);
+  assertEquals(value.claimCalls, 1);
+  assertEquals(value.catalogWrites, 1);
+  assertEquals(
+    userAgent,
+    "BookNook/1.0 (personal reading app; on-demand availability lookup)",
+  );
+  assertEquals(value.admissionCalls, 0);
+});
+
+Deno.test("where-to-get uses stale Goldmund items when the claim is lost", async () => {
+  currentTime = Date.parse("2026-12-28T13:00:00Z");
+  const value = state();
+  value.catalog = {
+    source: "goldmund",
+    items: syntheticCatalog(),
+    fetched_at: new Date(currentTime - 26 * 60 * 60 * 1000).toISOString(),
+  };
+  let fetches = 0;
+  const response = await createHandler({
+    requireUser: async () => "user-one",
+    serviceClient: () => database(value) as never,
+    fetch: (async () => {
+      fetches++;
+      return Response.json([]);
+    }) as typeof fetch,
+    now: () => currentTime,
+  })(request(101, "goldmund"));
+  assertEquals((await response.json()).status, "ok");
+  assertEquals(fetches, 0);
+  assertEquals(value.admissionCalls, 0);
+});
+
+Deno.test("where-to-get keeps old Goldmund items after refresh failure", async () => {
+  currentTime = Date.parse("2026-12-28T14:00:00Z");
+  const value = state();
+  value.catalog = {
+    source: "goldmund",
+    items: syntheticCatalog(),
+    fetched_at: new Date(currentTime - 27 * 60 * 60 * 1000).toISOString(),
+  };
+  value.claimResult = true;
+  const response = await createHandler({
+    requireUser: async () => "user-one",
+    serviceClient: () => database(value) as never,
+    fetch: (async () =>
+      new Response("failure", { status: 500 })) as typeof fetch,
+    now: () => currentTime,
+  })(request(101, "goldmund"));
+  assertEquals((await response.json()).status, "ok");
+  assertEquals(value.catalogWrites, 0);
+  assertEquals(value.admissionCalls, 0);
+});
+
+Deno.test("where-to-get returns unknown when Goldmund refresh fails without old items", async () => {
+  currentTime = Date.parse("2026-12-28T15:00:00Z");
+  const value = state();
+  value.claimResult = true;
+  const response = await createHandler({
+    requireUser: async () => "user-one",
+    serviceClient: () => database(value) as never,
+    fetch: (async () =>
+      new Response("failure", { status: 500 })) as typeof fetch,
+    now: () => currentTime,
+  })(request(101, "goldmund"));
+  assertEquals(await response.json(), {
+    source: "goldmund",
+    status: "unknown",
+    places: [],
+  });
+  assertEquals(value.admissionCalls, 0);
 });

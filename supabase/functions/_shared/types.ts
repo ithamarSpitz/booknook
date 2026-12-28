@@ -364,11 +364,15 @@ export type StockPlace = {
   lng: number;
 };
 
-export type WhereToGetRequest = { simania_id: number };
+export type WhereToGetRequest = {
+  simania_id: number;
+  source?: "tlv-libraries" | "goldmund" | "evrit";
+};
 export type WhereToGetResponse = {
-  source: "tlv-libraries";
+  source: "tlv-libraries" | "goldmund" | "evrit";
   status: "ok" | "unknown";
   places: StockPlace[];
+  url?: string | null;
 };
 
 export interface SearchBooksRequest {
