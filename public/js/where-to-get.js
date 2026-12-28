@@ -1,10 +1,23 @@
 import { FUNCTIONS } from "./contract.js";
 import { getRadiusKm as readRadiusKm } from "./location.js";
+import { TLV_LIBRARY_POINTS } from "./stock-coverage.js";
 
 const CACHE_MS = 10 * 60 * 1000;
 
 export function emptyText(radius) {
   return `לא נמצא במלאי במרחק ${radius} ק״מ ממך. אפשר להשיג אותו דרך הכפתורים באינטרנט למעלה`;
+}
+
+export function noneCheckableText(radius) {
+  return `אין במרחק ${radius} ק״מ ממך מקומות שאפשר לבדוק בהם מלאי. אפשר להשיג אותו דרך הכפתורים באינטרנט למעלה`;
+}
+
+export function notCheckedNowText() {
+  return "לא הצלחנו לבדוק מלאי לספר הזה כרגע. אפשר להשיג אותו דרך הכפתורים באינטרנט למעלה";
+}
+
+export function cannotCheckText() {
+  return "לא ניתן לבדוק מלאי לספר הזה. אפשר להשיג אותו דרך הכפתורים באינטרנט למעלה";
 }
 
 export function searchTitle(title) {
@@ -131,6 +144,7 @@ export function createWhereToGet(sectionEl, {
   getRadiusKm = readRadiusKm,
   timeoutMs = 3500,
   now = () => Date.now(),
+  coverage = TLV_LIBRARY_POINTS,
 }) {
   const links = sectionEl.querySelectorAll("[data-online]");
   const simaniaLink = sectionEl.querySelector(".where-simania");
@@ -186,7 +200,7 @@ export function createWhereToGet(sectionEl, {
     }
   }
 
-  function renderEmpty(book, radius) {
+  function renderEmpty(book, message) {
     clearLists();
     const empty = document.createElement("div");
     empty.className = "where-empty";
@@ -194,7 +208,7 @@ export function createWhereToGet(sectionEl, {
     icon.setAttribute("aria-hidden", "true");
     icon.textContent = "↑";
     const text = document.createElement("span");
-    text.textContent = emptyText(radius);
+    text.textContent = message;
     const sellersHref = onlineLinks(book).simania;
     if (sellersHref) {
       text.append(document.createTextNode(", או "));
@@ -275,13 +289,21 @@ export function createWhereToGet(sectionEl, {
     sectionEl.hidden = false;
     fillOnline(book);
     if (caption) caption.textContent = `${from.label} · עד ${radius} ק״מ`;
-    for (const view of sourceViews) skeletons(view.list);
 
     const simaniaId = Number(book?.simania_id);
     if (!Number.isFinite(simaniaId) || simaniaId <= 0) {
-      renderEmpty(book, radius);
+      renderEmpty(book, cannotCheckText());
       return;
     }
+
+    const checkable = coverage.some(([latE4, lngE4]) => (
+      distanceKm(from, { lat: latE4 / 1e4, lng: lngE4 / 1e4 }) <= radius
+    ));
+    if (!checkable) {
+      renderEmpty(book, noneCheckableText(radius));
+      return;
+    }
+    for (const view of sourceViews) skeletons(view.list);
 
     const cached = cache.get(simaniaId);
     if (cached && now() - cached.at < CACHE_MS) {
@@ -291,7 +313,7 @@ export function createWhereToGet(sectionEl, {
         renderPlaces(view.list, places, from, radius);
         return placesInRange(places, from, radius);
       });
-      if (!allPlacesInRange.length) renderEmpty(book, radius);
+      if (!allPlacesInRange.length) renderEmpty(book, emptyText(radius));
       return;
     }
 
@@ -327,7 +349,8 @@ export function createWhereToGet(sectionEl, {
               placesInRange(entry.places, from, radius)
             ));
             if (states.every((entry) => entry.settled)) {
-              if (states.every((entry) => entry.validated)) {
+              const allValidated = states.every((entry) => entry.validated);
+              if (allValidated) {
                 cache.set(simaniaId, {
                   at: now(),
                   results: states.map((entry) => ({
@@ -336,7 +359,9 @@ export function createWhereToGet(sectionEl, {
                   })),
                 });
               }
-              if (!allPlacesInRange.length) renderEmpty(book, radius);
+              if (!allPlacesInRange.length) {
+                renderEmpty(book, allValidated ? emptyText(radius) : notCheckedNowText());
+              }
             }
           }
         })();

@@ -4,8 +4,11 @@ import { afterEach, describe, it } from "node:test";
 import {
   createWhereToGet,
   distanceKm,
+  cannotCheckText,
   emptyText,
   formatDistance,
+  noneCheckableText,
+  notCheckedNowText,
   onlineLinks,
   searchAuthor,
   searchTitle,
@@ -164,7 +167,7 @@ describe("where-to-get", () => {
     assert.equal(links[0].href, `https://www.steimatzky.co.il/catalogsearch/result/?q=${titleAndAuthorQuery}`);
     assert.equal(links[1].href, `https://www.booknet.co.il/%D7%97%D7%99%D7%A4%D7%95%D7%A9?q=${titleQuery}`);
     assert.equal(simania.hidden, true);
-    assert.equal(list.querySelector(".where-empty").textContent, `↑${emptyText(20)}.`);
+    assert.equal(list.querySelector(".where-empty").textContent, `↑${cannotCheckText()}.`);
     assert.equal(calls, 0);
   });
 
@@ -288,7 +291,7 @@ describe("where-to-get", () => {
     const second = fixture();
     controller(second.section, async () => ok([]), { getRadiusKm: () => 5 })
       .show(book({ simania_id: 0 }));
-    assert.equal(second.list.querySelector(".where-empty").textContent, `↑${emptyText(5)}.`);
+    assert.equal(second.list.querySelector(".where-empty").textContent, `↑${cannotCheckText()}.`);
     assert.equal(second.list.querySelector(".where-empty-sellers"), null);
   });
 
@@ -345,7 +348,7 @@ describe("where-to-get", () => {
       await delay(12);
       assert.equal(
         list.querySelector(".where-empty").textContent,
-        `↑${emptyText(20)}, או לראות אצל אילו מוכרים יש את הספר.`,
+        `↑${notCheckedNowText()}, או לראות אצל אילו מוכרים יש את הספר.`,
       );
 
       where.show(book());
@@ -437,6 +440,60 @@ describe("where-to-get", () => {
       assert.ok(children.every((child) => child.className === "where-sk-icon"));
     }
     await delay();
+  });
+
+  const sellersSuffix = ", או לראות אצל אילו מוכרים יש את הספר.";
+  const farCoverage = {
+    getLocation: () => ({ label: "מקום בדוי", lat: 32.72, lng: 34.8 }),
+    coverage: [[320000, 348000]],
+  };
+
+  it("says no place can be checked, without a lookup or skeletons, when none is in range", async () => {
+    const { section, list } = fixture();
+    let calls = 0;
+    controller(section, async () => { calls += 1; return ok([]); }, {
+      ...farCoverage,
+      getRadiusKm: () => 20,
+    }).show(book());
+
+    assert.equal(list.querySelectorAll(".where-skeleton").length, 0);
+    assert.equal(list.querySelector(".where-empty").textContent, `↑${noneCheckableText(20)}${sellersSuffix}`);
+    await delay();
+    assert.equal(calls, 0);
+  });
+
+  it("looks up from the same origin once the radius reaches a coverage point", async () => {
+    const { section } = fixture();
+    let calls = 0;
+    controller(section, async () => { calls += 1; return ok([]); }, {
+      ...farCoverage,
+      getRadiusKm: () => 100,
+    }).show(book());
+    await delay();
+    assert.equal(calls, 1);
+  });
+
+  it("says not in stock when every source is validated and no place is in range", async () => {
+    const { section, list } = fixture();
+    controller(section, async () => ok([place("מחוץ לטווח", { lat: 32.351 })]), {
+      getRadiusKm: () => 5,
+    }).show(book());
+    await delay();
+    assert.equal(list.querySelector(".where-empty").textContent, `↑${emptyText(5)}${sellersSuffix}`);
+  });
+
+  it("says stock could not be checked after a rejected lookup", async () => {
+    const { section, list } = fixture();
+    controller(section, () => Promise.reject(new Error("failure"))).show(book());
+    await delay();
+    assert.equal(list.querySelector(".where-empty").textContent, `↑${notCheckedNowText()}${sellersSuffix}`);
+  });
+
+  it("says stock cannot be checked for a non-positive id, without the sellers link", () => {
+    const { section, list } = fixture();
+    controller(section, async () => ok([])).show(book({ simania_id: -Number(true) }));
+    assert.equal(list.querySelector(".where-empty").textContent, `↑${cannotCheckText()}.`);
+    assert.equal(list.querySelector(".where-empty-sellers"), null);
   });
 
   it("keeps the section after the metadata in the shared card", () => {
