@@ -46,3 +46,13 @@ export const HAIFA_LIBRARY_POINTS = Object.freeze([
 export const TIRAT_LIBRARY_POINTS = Object.freeze([[327604, 349749]]);
 
 export const GOLDMUND_POINTS = Object.freeze([[328101, 350009]]);
+
+export const SIMANIA_STORE_POINTS = Object.freeze([
+  [328154, 349766],
+  [328113, 349999],
+  [328088, 349943],
+  [328096, 349995],
+  [327219, 351299],
+]);
+
+export const BOOKSEFER_POINTS = Object.freeze([[328172, 350022]]);

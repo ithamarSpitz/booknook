@@ -724,4 +724,87 @@ describe("where-to-get", () => {
     const html = readFileSync(new URL("../../public/index.html", import.meta.url), "utf8");
     assert.ok(html.indexOf('class="bk-meta"') < html.indexOf('class="bk-where"'));
   });
+
+  const bookstoreExtras = [
+    { name: "where-to-get", body: { source: "simania-stores" }, points: [[328154, 349766]] },
+    { name: "where-to-get", body: { source: "booksefer" }, points: [[328172, 350022]] },
+  ];
+
+  it("calls simania-stores and booksefer when in range and renders store places with website links", async () => {
+    const { section, list } = fixture();
+    const bodies = [];
+    controller(section, async (_name, body) => {
+      bodies.push(body);
+      if (body.source === "simania-stores") {
+        return {
+          source: "simania-stores",
+          status: "ok",
+          places: [place("חנות א", {
+            type: "store",
+            lat: 32.8154,
+            lng: 34.9766,
+            website: "https://example.test/simania-store",
+          })],
+        };
+      }
+      return {
+        source: "booksefer",
+        status: "ok",
+        places: [place("חנות ב", {
+          type: "store",
+          lat: 32.8172,
+          lng: 35.0022,
+          website: "https://example.test/booksefer-item",
+        })],
+      };
+    }, { getLocation: inHaifa, extraSources: bookstoreExtras }).show(book());
+    await delay();
+
+    assert.deepEqual(bodies, [
+      { simania_id: 1, source: "simania-stores" },
+      { simania_id: 1, source: "booksefer" },
+    ]);
+    const cards = list.querySelectorAll(".where-place");
+    assert.equal(cards.length, 2);
+    assert.deepEqual(cards.map((card) => card.querySelector(".where-type").textContent), ["חנות", "חנות"]);
+    assert.deepEqual(
+      cards.map((card) => card.querySelector('[aria-label="אתר"]').href).sort(),
+      ["https://example.test/booksefer-item", "https://example.test/simania-store"],
+    );
+  });
+
+  it("renders booksefer while simania-stores stays pending and gives up honestly", async () => {
+    const { section, list } = fixture();
+    let simaniaCalls = 0;
+    controller(section, async (_name, body) => {
+      if (body.source === "simania-stores") {
+        simaniaCalls += 1;
+        return pending("simania-stores");
+      }
+      return {
+        source: "booksefer",
+        status: "ok",
+        places: [place("חנות ב", {
+          type: "store",
+          lat: 32.8172,
+          lng: 35.0022,
+          website: "https://example.test/booksefer-item",
+        })],
+      };
+    }, {
+      getLocation: inHaifa,
+      extraSources: bookstoreExtras,
+      pendingDelaysMs: [1, 1],
+    }).show(book());
+
+    await delay(1);
+    assert.equal(list.querySelector(".where-place-name").textContent, "חנות ב");
+    assert.equal(list.querySelectorAll(".where-skeleton").length, 1);
+
+    await delay(15);
+    assert.equal(simaniaCalls, 3);
+    assert.equal(list.querySelectorAll(".where-skeleton").length, 0);
+    assert.equal(list.querySelector(".where-place-name").textContent, "חנות ב");
+    assert.equal(list.querySelector(".where-empty"), null);
+  });
 });
