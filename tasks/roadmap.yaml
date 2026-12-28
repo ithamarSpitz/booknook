@@ -2404,3 +2404,10 @@ sprints:
         file: tasks/sprint-104-stock-query/01-field-query.md
         stage: 1
         depends_on: []
+  S105-link-fixes:
+    name: Fix outbound links - e-vrit search URL, Tzomet title-only, cleaned queries, navigation by name+address, exact branch pins
+    tasks:
+      S105-T1:
+        file: tasks/sprint-105-link-fixes/01-link-fixes.md
+        stage: 1
+        depends_on: []
