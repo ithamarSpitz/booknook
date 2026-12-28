@@ -2,6 +2,7 @@ import { unescape } from "jsr:@std/html@1.0.7/entities";
 import entityList from "jsr:@std/html@1.0.7/named-entity-list.json" with {
   type: "json",
 };
+import { matchTitle } from "./catalog.ts";
 import { STOCK_USER_AGENT } from "./evrit.ts";
 import { authorKey, bookTitleForSearch, normTitle } from "./stock.ts";
 import type { StockPlace } from "./types.ts";
@@ -71,7 +72,7 @@ function isInStock(text: string): boolean {
 }
 
 function matches(result: BookseferResult, book: Book): boolean {
-  const wantedTitle = normTitle(bookTitleForSearch(book.title));
+  const wantedTitle = normTitle(bookTitleForSearch(matchTitle(book.title)));
   const wantedAuthor = authorKey(book.author);
   if (book.author?.trim() && !wantedAuthor) return false;
   const text = normTitle(result.text);
@@ -84,7 +85,7 @@ export async function lookupBooksefer(
   fetcher: Fetcher,
   { timeoutMs = 8000 }: { timeoutMs?: number } = {},
 ): Promise<{ status: "ok" | "unknown"; places: StockPlace[] }> {
-  const query = encodeURIComponent(bookTitleForSearch(book.title));
+  const query = encodeURIComponent(bookTitleForSearch(matchTitle(book.title)));
   const url = `${BOOKSEFER_HOME}index.php?dir=site&page=search&q=${query}`;
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
