@@ -14,6 +14,8 @@ allowed_paths:
   - tests/functions/where-to-get.test.ts
   - scripts/stock-worker.ts
   - scripts/lib/stock-worker.ts
+  - scripts/stock-worker.service
+  - docs/stock-worker.md
   - tests/functions/stock-worker.test.ts
   - docs/contract.md
 context:
@@ -35,10 +37,12 @@ Fix report b28151b8: the Haifa and Tirat Carmel library catalogs answer only fro
 - the `where-to-get` side, for sources `haifa-libraries` and `tirat-library`;
 - the worker. It uses `lookupCatalog` from S112-T1 (`supabase/functions/_shared/haifa-catalog.ts`); read it first.
 
-Operator decision, quoted:
+Operator decisions, quoted:
 
 > - The VM worker opens only an outbound connection to Supabase, like fix-listen, with no inbound ports, tunnels or paid VPN. When a card misses the cache for Haifa/Tirat, the where-to-get function writes a request row. The VM worker gets it over Realtime, runs the 1–2 catalog calls (honest UA, rate limit, plus the existing 6h cache) and writes the result to stock_cache. The client receives the result live.
 > - If the worker is down or slow: those rows show "לא הצלחנו לבדוק כרגע", the card is never blocked, and the other sources still render.
+> - Minimal: the smallest worker that does the job. Only Haifa + Tirat lookups go through it; everything else stays on Supabase.
+> - REPLACEABLE + DOCUMENTED: everything needed to recreate the worker lives in the repo — the script, its launch (a systemd user unit or a documented tmux/restart-loop command), setup steps, and a runbook (docs/stock-worker.md) covering: how it authenticates on a fresh VM, how to start/stop/verify it, the migration, and exactly how to rebuild it from scratch if this VM is deleted. No hidden state on the VM that isn't reproducible from the repo.
 > - For the prod key: have stock-worker.ts load config the way fix-listen does, through resolveConfig plus projectKeys from the Supabase CLI login on this VM.
 
 ## HARD RULE (acceptance criterion)
@@ -121,6 +125,27 @@ After the shared auth, id and edition steps:
   tmux new -d -s stock-worker 'cd /home/ubuntu/projects/booknook && while true; do node_modules/.bin/deno run --allow-net --allow-env --allow-read --allow-run=npx scripts/stock-worker.ts; sleep 5; done'
   ```
 
+## Launch and runbook
+
+- `scripts/stock-worker.service`: a systemd **user** unit.
+  - `WorkingDirectory=%h/projects/booknook`;
+  - `ExecStart=` the deno command from the usage comment, using the repo's `node_modules/.bin/deno`;
+  - `Restart=always`, `RestartSec=5`;
+  - no secrets and no `Environment=` keys (config comes from the CLI login);
+  - `WantedBy=default.target`.
+- `docs/stock-worker.md`, the runbook. Plain steps, with exact commands:
+  1. **What it is and why:** the Haifa and Tirat catalogs accept only Israeli IPs; it's the only component that runs outside Supabase; outbound only.
+  2. **Requirements on a fresh Linux VM in Israel:** git clone, `npm ci`, Supabase CLI login (`npx supabase login`) and `npx supabase link --project-ref <ref>`. Explain that `resolveConfig` gets the service key from that login at run time and never stores it.
+  3. **Install:** copy or symlink the unit into `~/.config/systemd/user/`, `systemctl --user daemon-reload`, `enable --now`, and `loginctl enable-linger $USER` so it runs without a login session. Give the tmux restart-loop alternative too.
+  4. **Start, stop, restart, logs:** `journalctl --user -u stock-worker -f`.
+  5. **Verify:**
+     - open a book with Haifa in range and see a `stock_requests` row created then done;
+     - a log line per request;
+     - a catalog check from the VM: `curl -s -o /dev/null -w "%{http_code}" https://haifa.libraries.co.il/` returns 200 from Israel.
+  6. **The migration:** `20261228000200_stock_requests.sql`, applied by the release `db push`.
+  7. **Rebuild from scratch if the VM is deleted:** steps 2–5 on any Israeli VM. Note there's no state on the VM; the queue and cache live in Supabase.
+  8. **Failure mode:** with the worker down, the cards show "לא הצלחנו לבדוק כרגע" for Haifa/Tirat only.
+
 ## Tests
 
 - `tests/functions/stock-worker.test.ts`, with a fake socket, fetch and timers:
@@ -143,6 +168,8 @@ After the shared auth, id and edition steps:
 # Acceptance criteria
 
 1. As above. All verification passes, and the HARD RULE check exits 0.
-2. **Post-merge, by the planner:**
+2. `scripts/stock-worker.service` and `docs/stock-worker.md` exist as specified, with no secret in either.
+3. **Post-merge, by the planner:**
    - `supabase migration up --local` + `supabase test db` pass;
+   - the runbook steps work on this VM;
    - the worker runs against the local stack and fills a request from the real catalogs.

@@ -83,7 +83,8 @@ Tirat (`tirat-library`): code `TCL`, catalogName `ספרייה טירת כרמל
 - `parseSearchResults(html): Array<{ item: string; title: string; author: string }>`. Each result row holds:
   - a link `href="javascript:date_card_popup('<digits>','Card1');">TITLE</a>`;
   - an author link whose `href` is `javascript:sherch_on('DataCardField_0~…','AUTHOR','Card1',…)`. Take the first `sherch_on` argument string in the same row whose field list starts with `DataCardField_0`; the author is `""` if there's none.
-  - Rows start at `<tr class="srcRes`. Decode HTML entities. Deduplicate by item, first wins.
+  - **Rows:** Haifa's rows start at `<tr class="srcRes`. Tirat's results page has **no** `srcRes` class, so when a page has no `srcRes` rows, split rows at each item's own result-row start instead. The author must come from inside the **same row**: never let a row take an author from a later row or from text after the results table, and use `""` when the row has none. Decode HTML entities. Deduplicate by item, first wins.
+  - **Author decoding (review finding):** Tirat sends an escaped geresh as `%5C%27` inside the `sherch_on` argument. Percent-decode **first**, then remove the backslash escapes, so `\'` becomes `'`. Test fixtures must use the real encodings: `%5C%27` for Tirat, and the HTML-entity form for Haifa.
 - `parseItemBranches(html): Array<{ heading: string; sections: Array<{ name: string; copies: number }>; loaned: number; notLoaned: number; holds: number }>`. After stripping tags (one line per text node), the item page is a sequence of blocks. Each block is:
   1. a heading line ending with `:` (optionally followed by U+200F), not starting with `מדור` or `מספר`;
   2. section lines `מדור <name>: <n>`;
@@ -117,7 +118,7 @@ Tirat (`tirat-library`): code `TCL`, catalogName `ספרייה טירת כרמל
 
 Use inline synthetic HTML that mirrors the shapes above, including U+200F, entities, a heading with a trailing space before `:`, and a section with `מחסן`.
 
-1. `parseSearchResults` gives item, title and author; deduplicates; returns an empty author when the link is missing.
+1. `parseSearchResults` gives item, title and author; deduplicates; returns an empty author when the link is missing. A row with no author doesn't take an author from a following row or from after `</table>`. A Tirat-shaped page (no `srcRes`) with a `%5C%27` geresh author matches the book author ending in `'`.
 2. `parseItemBranches` with:
    - a branch with only a storage copy → available 0;
    - a branch with a hold that equals its free copies → 0;
