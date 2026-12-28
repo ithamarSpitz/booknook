@@ -2483,3 +2483,18 @@ sprints:
         file: tasks/sprint-113-worker-polish/02-skeleton-inflight.md
         stage: 1
         depends_on: []
+  S114-used-stores:
+    name: Second-hand bookstores near Haifa — curated Simania store sellers through the VM worker, Booksefer direct
+    tasks:
+      S114-T1:
+        file: tasks/sprint-114-used-stores/01-store-sources.md
+        stage: 1
+        depends_on: []
+      S114-T2:
+        file: tasks/sprint-114-used-stores/02-server-worker.md
+        stage: 2
+        depends_on: [S114-T1]
+      S114-T3:
+        file: tasks/sprint-114-used-stores/03-client.md
+        stage: 3
+        depends_on: [S114-T2]
