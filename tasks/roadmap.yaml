@@ -2472,3 +2472,14 @@ sprints:
         file: tasks/sprint-112-haifa-worker/03-client.md
         stage: 3
         depends_on: [S112-T2]
+  S113-worker-polish:
+    name: Stock worker runs Haifa and Tirat lanes concurrently; skeletons for in-flight sources
+    tasks:
+      S113-T1:
+        file: tasks/sprint-113-worker-polish/01-worker-lanes.md
+        stage: 1
+        depends_on: []
+      S113-T2:
+        file: tasks/sprint-113-worker-polish/02-skeleton-inflight.md
+        stage: 1
+        depends_on: []
