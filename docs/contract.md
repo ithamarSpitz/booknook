@@ -218,11 +218,13 @@ RLS: a user may only `SELECT` own rows; clients get no write grants. Writes go o
 
 RLS has no client policies; service role only. Entries are fresh for 24 hours.
 
-### `stock_cache` and `stock_lookups`
+### `stock_cache`, `stock_lookups` and `stock_requests`
 
 `stock_cache` stores the server-only result of an availability lookup: `key` (text primary key), `status` (`ok` or `unknown`), `places` (JSON array), optional `url` (text, used by e-vrit), and `fetched_at`. A TLV `ok` result is fresh for 6 hours, an e-vrit `ok` result for 24 hours, and every `unknown` result for 10 minutes.
 
 `stock_lookups` is the server-only rate-limit log: identity `id`, required `user_id`, and `at` (default `now()`). `(user_id, at)` is indexed. Both tables have RLS enabled with no client policies or client privileges; only the service role has access.
+
+`stock_requests` is the server-only queue of Haifa/Tirat lookups: identity `id`, `key`, `source` (`haifa-libraries` or `tirat-library`), `simania_id`, `title`, optional `author`, `requested_at` (default `now()`), `claimed_at`, and `done_at`. `(key, requested_at)` is indexed. It has RLS enabled with access for the service role only, is part of the `supabase_realtime` publication, and is claimed through `claim_stock_request()`.
 
 `store_catalogs` stores whole public store catalogs server-side: `source` (text primary key), `items` (JSON array, default `[]`), nullable `fetched_at`, and nullable `claimed_at`. RLS and revoked client privileges make it service-role only. `claim_store_catalog_refresh(source)` serializes refresh claims and admits one only for a missing or at-least-24-hour-old catalog whose previous claim is absent or at least 5 minutes old.
 
@@ -421,7 +423,7 @@ The browser never renders that `409` as an error toast. When `existing` identifi
 
 ### `where-to-get`
 
-Request `WhereToGetRequest`: `{"simania_id":1234,"source":"tlv-libraries"}`. `source` may be `tlv-libraries`, `goldmund`, or `evrit`; omitting it means `tlv-libraries`, and any other value returns 400. The server reads the edition title and author; free-text search input is never accepted. Response `WhereToGetResponse` has `source`, `status`, `places`, and an optional `url` used only by e-vrit:
+Request `WhereToGetRequest`: `{"simania_id":1234,"source":"tlv-libraries"}`. `source` may be `tlv-libraries`, `goldmund`, `evrit`, `haifa-libraries`, or `tirat-library`; omitting it means `tlv-libraries`, and any other value returns 400. The server reads the edition title and author; free-text search input is never accepted. Response `WhereToGetResponse` has `source`, `status` (`ok`, `unknown`, or, for the two queued sources below, `pending`), `places`, and an optional `url` used only by e-vrit:
 
 ```json
 {"source":"tlv-libraries","status":"ok","places":[{"id":"tlv-ZZ","code":"ZZ","name":"ספרייה לדוגמה","type":"library","address":"רחוב לדוגמה 1, תל אביב","phone":null,"website":"https://example.test/library","lat":32.1,"lng":34.8}]}
@@ -434,6 +436,18 @@ Results are cached by edition: `ok` for 6 hours and `unknown` for 10 minutes. Fr
 For `evrit`, the function sends `POST https://www.e-vrit.co.il/api/search` on demand with the cleaned edition title, the same documented BookNook user agent, and one 3-second request-and-body budget. It accepts only a matching product URL on the e-vrit HTTPS host. The response is `{"source":"evrit","status":"ok","places":[],"url":"https://www.e-vrit.co.il/product/1000/"}`; a confirmed response without a matching product has `url: null`. A non-2xx response, malformed response, timeout, or request failure is `unknown` with `url: null`. Results are cached by edition: `ok` for 24 hours and `unknown` for 10 minutes. A fresh hit does not count against the lookup limit; a miss uses the same admission limit as TLV, and rejection makes no upstream call and is not cached.
 
 For `goldmund`, the function reads the store's public catalog file at `https://files.goldmundbooks.com/catalog.json`, sending the documented BookNook user agent with an 8-second request-and-body budget. It never makes a per-book upstream request and never counts against the lookup limit. The whole catalog is refreshed at most daily through a five-minute serialized claim; malformed or undersized files and other refresh failures preserve the old catalog. A usable, even stale, catalog returns `{"source":"goldmund","status":"ok","places":[]}` or the single Goldmund store in `places` when the title and author match. With no usable catalog it returns `unknown` with no places. Parsed items are retained in module memory by `fetched_at` so warm requests do not repeatedly read the full catalog row.
+
+For `haifa-libraries` and `tirat-library` the function never calls the catalogs: they accept only Israeli IP addresses. Lookups go through a queue:
+
+1. The cache key is `haifa:<simania_id>` or `tirat:<simania_id>`. A fresh `stock_cache` row is returned: `ok` for 6 hours, `unknown` for 10 minutes. Cache hits do not count against the lookup limit.
+2. Otherwise, if an unfinished `stock_requests` row for the key is less than 2 minutes old, the response is `pending`. Nothing is inserted and nothing counts against the limit.
+3. Otherwise the request passes the same admission limit as TLV. A rejection returns `unknown`, uncached. An admitted request inserts a `stock_requests` row and returns `{"source":"haifa-libraries","status":"pending","places":[]}`. A database failure returns `unknown`.
+
+Requests older than 1 day are deleted opportunistically.
+
+The stock worker (`scripts/stock-worker.ts`, runbook `docs/stock-worker.md`) runs on the operator's VM in Israel and opens only outbound connections to Supabase. It hears about new rows over Realtime and also checks on start and every 30 seconds. It takes one request at a time through the service-only `claim_stock_request()` RPC (oldest first; unfinished and under 2 minutes old; a claim is retried after 1 minute), looks it up with an honest user agent and a pause between catalog requests, writes the result (`ok` or `unknown`) to `stock_cache`, and sets `done_at`.
+
+On `pending`, the client asks again until it gets `ok` or `unknown`, and gives up after about 12 seconds (S112-T3); it then shows "לא הצלחנו לבדוק כרגע" for those rows only. The card and the other sources are never blocked.
 
 ### `book-details`
 

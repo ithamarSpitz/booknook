@@ -366,11 +366,22 @@ export type StockPlace = {
 
 export type WhereToGetRequest = {
   simania_id: number;
-  source?: "tlv-libraries" | "goldmund" | "evrit";
+  source?:
+    | "tlv-libraries"
+    | "goldmund"
+    | "evrit"
+    | "haifa-libraries"
+    | "tirat-library";
 };
 export type WhereToGetResponse = {
-  source: "tlv-libraries" | "goldmund" | "evrit";
-  status: "ok" | "unknown";
+  source:
+    | "tlv-libraries"
+    | "goldmund"
+    | "evrit"
+    | "haifa-libraries"
+    | "tirat-library";
+  /** "pending": queued for the stock worker; ask again. */
+  status: "ok" | "unknown" | "pending";
   places: StockPlace[];
   url?: string | null;
 };

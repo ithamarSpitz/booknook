@@ -36,9 +36,10 @@ const CATALOG_TTL_MS = 24 * 60 * 60 * 1000;
 const TOKEN_TTL_MS = 30 * 60 * 1000;
 const LOOKUP_TIMEOUT_MS = 3000;
 const CATALOG_TIMEOUT_MS = 8000;
+const PENDING_TTL_MS = 2 * 60 * 1000;
 
 type Book = { title: string; author: string | null };
-type LookupResult = Pick<WhereToGetResponse, "status" | "places">;
+type LookupResult = { status: "ok" | "unknown"; places: StockPlace[] };
 type StockSource = WhereToGetResponse["source"];
 type Fetcher = typeof fetch;
 type Database = ReturnType<typeof serviceClient>;
@@ -293,7 +294,7 @@ const defaults: FunctionDeps = {
 };
 
 function result(
-  status: "ok" | "unknown",
+  status: WhereToGetResponse["status"],
   places: StockPlace[],
   source: StockSource = "tlv-libraries",
   url?: string | null,
@@ -320,6 +321,76 @@ async function cleanupOldLookups(
     );
   } catch {
     // Opportunistic maintenance must not affect the response.
+  }
+  try {
+    await db.from("stock_requests").delete().lt(
+      "requested_at",
+      new Date(timestamp - 24 * 60 * 60 * 1000).toISOString(),
+    );
+  } catch {
+    // Same as above.
+  }
+}
+
+/**
+ * The Haifa and Tirat catalogs refuse non-Israeli addresses, so a miss is only
+ * queued here; the stock worker looks it up and fills stock_cache.
+ */
+async function queuedLookup(
+  db: Database,
+  source: "haifa-libraries" | "tirat-library",
+  simaniaId: number,
+  book: Book,
+  userId: string,
+  timestamp: number,
+): Promise<WhereToGetResponse> {
+  const key = `${
+    source === "haifa-libraries" ? "haifa" : "tirat"
+  }:${simaniaId}`;
+  try {
+    const cacheQuery = await db.from("stock_cache")
+      .select("status,places,fetched_at")
+      .eq("key", key)
+      .maybeSingle();
+    failDb(cacheQuery.error);
+    const cached = cacheQuery.data as
+      | (LookupResult & { fetched_at: string })
+      | null;
+    if (cached && Array.isArray(cached.places)) {
+      const age = timestamp - new Date(cached.fetched_at).getTime();
+      if (age < (cached.status === "ok" ? OK_TTL_MS : UNKNOWN_TTL_MS)) {
+        return result(cached.status, cached.places, source);
+      }
+    }
+
+    const openQuery = await db.from("stock_requests")
+      .select("id")
+      .eq("key", key)
+      .is("done_at", null)
+      .gt("requested_at", new Date(timestamp - PENDING_TTL_MS).toISOString())
+      .limit(1);
+    failDb(openQuery.error);
+    if ((openQuery.data as unknown[] | null)?.length) {
+      return result("pending", [], source);
+    }
+
+    const admission = await db.rpc("acquire_stock_lookup", {
+      p_user_id: userId,
+    });
+    failDb(admission.error);
+    if (admission.data !== true) return result("unknown", [], source);
+
+    const insert = await db.from("stock_requests").insert({
+      key,
+      source,
+      simania_id: simaniaId,
+      title: book.title,
+      author: book.author,
+    });
+    failDb(insert.error);
+    return result("pending", [], source);
+  } catch {
+    return result("unknown", [], source);
   }
 }
 
@@ -411,9 +482,13 @@ export function createHandler(overrides: Partial<FunctionDeps> = {}) {
       }
       const source = input.source ?? "tlv-libraries";
       if (
-        !(["tlv-libraries", "goldmund", "evrit"] as const).includes(
-          source as StockSource,
-        )
+        !([
+          "tlv-libraries",
+          "goldmund",
+          "evrit",
+          "haifa-libraries",
+          "tirat-library",
+        ] as const).includes(source as StockSource)
       ) {
         throw new HttpError(400, "Unknown availability source.");
       }
@@ -440,6 +515,19 @@ export function createHandler(overrides: Partial<FunctionDeps> = {}) {
           items ? goldmundPlaces(items, edition) : [],
           "goldmund",
         ));
+      }
+
+      if (source === "haifa-libraries" || source === "tirat-library") {
+        return json(
+          await queuedLookup(
+            db,
+            source,
+            input.simania_id!,
+            edition,
+            userId,
+            timestamp,
+          ),
+        );
       }
 
       const cacheKey = `${

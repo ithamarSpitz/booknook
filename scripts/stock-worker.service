@@ -1,0 +1,12 @@
+# systemd user unit for the Haifa/Tirat stock worker. See docs/stock-worker.md.
+[Unit]
+Description=BookNook stock worker (Haifa and Tirat library lookups)
+
+[Service]
+WorkingDirectory=%h/projects/booknook
+ExecStart=%h/projects/booknook/node_modules/.bin/deno run --allow-net --allow-env --allow-read --allow-run=npx scripts/stock-worker.ts
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
