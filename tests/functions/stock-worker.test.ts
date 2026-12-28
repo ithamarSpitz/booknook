@@ -198,15 +198,16 @@ Deno.test("stock worker never runs two drains at once", async () => {
   worker.fire(30_000);
   await settle();
   assertEquals(release.length, 1);
-  assertEquals(worker.claims().length, 2);
+  assertEquals(worker.claims().length, 6);
 
   release[0]();
   await settle();
   release[1]();
   await settle();
   assertEquals(most, 1);
-  // The start-up claim, two rows, the empty claim and one more look.
-  assertEquals(worker.claims().length, 5);
+  // The start-up claim, two rows, the empty claim, then the look of the two
+  // wake-ups during lane work and one more.
+  assertEquals(worker.claims().length, 6);
   await worker.stop();
 });
 
@@ -250,5 +251,138 @@ Deno.test("stock worker never logs the key", async () => {
     assert(!line.includes(KEY), line);
     assert(!line.includes(encodeURIComponent(KEY)), line);
   }
+  await worker.stop();
+});
+
+/** A lookup that stays pending until the test releases it. */
+function deferredLookups() {
+  const started: Array<{ source: string; title: string }> = [];
+  const release: Array<() => void> = [];
+  const lookup: WorkerDeps["lookup"] = async (source, book) => {
+    started.push({ source, title: book.title });
+    await new Promise<void>((resolve) => release.push(resolve));
+    return { status: "ok", places: [] };
+  };
+  return { started, release, lookup };
+}
+
+function doneIds(calls: Array<{ method: string; url: URL }>) {
+  return calls.filter((call) => call.method === "PATCH")
+    .map((call) => call.url.searchParams.get("id"));
+}
+
+function cacheKeys(calls: Array<{ url: URL; body: unknown }>) {
+  return calls.filter((call) => call.url.pathname.endsWith("/stock_cache"))
+    .map((call) => (call.body as { key: string }).key);
+}
+
+Deno.test("stock worker looks up Tirat while a Haifa lookup is pending", async () => {
+  const { started, release, lookup } = deferredLookups();
+  const worker = harness({ lookup });
+  await settle();
+  worker.queue.push(row(1));
+  worker.sockets[0].insert();
+  await settle();
+  assertEquals(started.map((s) => s.source), ["haifa-libraries"]);
+
+  worker.queue.push(row(2, "tirat-library"));
+  worker.sockets[0].insert();
+  await settle();
+  assertEquals(started.map((s) => s.source), [
+    "haifa-libraries",
+    "tirat-library",
+  ]);
+  assertEquals(doneIds(worker.calls), []);
+
+  release[1]();
+  await settle();
+  assertEquals(doneIds(worker.calls), ["eq.2"]);
+  release[0]();
+  await settle();
+  assertEquals(doneIds(worker.calls), ["eq.2", "eq.1"]);
+  await worker.stop();
+});
+
+Deno.test("stock worker runs one catalog's lookups one after another", async () => {
+  const { started, release, lookup } = deferredLookups();
+  const worker = harness({ lookup });
+  await settle();
+  worker.queue.push(row(1), row(2));
+  worker.sockets[0].insert();
+  await settle();
+  assertEquals(started.map((s) => s.title), [row(1).title]);
+
+  release[0]();
+  await settle();
+  assertEquals(started.map((s) => s.title), [row(1).title, row(2).title]);
+  release[1]();
+  await settle();
+  assertEquals(cacheKeys(worker.calls), [row(1).key, row(2).key]);
+  assertEquals(doneIds(worker.calls), ["eq.1", "eq.2"]);
+  await worker.stop();
+});
+
+Deno.test("stock worker claims during lane work with a single loop", async () => {
+  const queue: StockRequest[] = [row(1)];
+  const done: string[] = [];
+  const answers: Array<() => void> = [];
+  let claiming = 0;
+  let most = 0;
+  let hold = false;
+  const { started, release, lookup } = deferredLookups();
+  const worker = harness({
+    lookup,
+    fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/rpc/claim_stock_request")) {
+        most = Math.max(most, ++claiming);
+        if (hold) await new Promise<void>((resolve) => answers.push(resolve));
+        claiming--;
+        return Response.json(queue.splice(0, 1));
+      }
+      if (init?.method === "PATCH") done.push(url.searchParams.get("id")!);
+      return new Response(null, { status: 201 });
+    }) as typeof fetch,
+  });
+  await settle();
+  assertEquals(started.length, 1);
+
+  hold = true;
+  queue.push(row(2), row(3, "tirat-library"));
+  worker.sockets[0].insert();
+  worker.sockets[0].insert();
+  worker.fire(30_000);
+  await settle();
+  assertEquals(answers.length, 1);
+
+  hold = false;
+  answers[0]();
+  await settle();
+  assertEquals(most, 1);
+  assertEquals(started.length, 2);
+  release[0]();
+  await settle();
+  release[1]();
+  release[2]();
+  await settle();
+  assertEquals(done.sort(), ["eq.1", "eq.2", "eq.3"]);
+  await worker.stop();
+});
+
+Deno.test("stock worker looks up a row once when it is claimed again", async () => {
+  const { started, release, lookup } = deferredLookups();
+  const worker = harness({ lookup });
+  await settle();
+  // Row 1 comes back while running, row 2 while queued behind it.
+  worker.queue.push(row(1), row(2), row(2), row(1));
+  worker.sockets[0].insert();
+  await settle();
+  release[0]();
+  await settle();
+  release[1]();
+  await settle();
+  assertEquals(started.map((s) => s.title), [row(1).title, row(2).title]);
+  assertEquals(cacheKeys(worker.calls), [row(1).key, row(2).key]);
+  assertEquals(doneIds(worker.calls), ["eq.1", "eq.2"]);
   await worker.stop();
 });

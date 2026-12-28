@@ -102,6 +102,10 @@ export function runWorker(deps: WorkerDeps): Promise<void> {
   let stopped = false;
   let draining = false;
   let again = false;
+  /** One lane per catalog: the end of its first-in, first-out chain. */
+  const lanes = new Map<CatalogKey, Promise<void>>();
+  /** Ids queued or running, so a reclaimed row is not looked up twice. */
+  const held = new Set<number>();
 
   /** A PostgREST call. The response body of a failure is never reported. */
   async function rest(
@@ -165,7 +169,30 @@ export function runWorker(deps: WorkerDeps): Promise<void> {
     );
   }
 
-  /** One drain at a time; a wake-up during a drain makes it look again. */
+  /** Puts a claimed row at the back of its catalog's lane. */
+  function enqueue(row: StockRequest): void {
+    if (held.has(row.id)) return;
+    held.add(row.id);
+    const previous = lanes.get(row.source) ?? Promise.resolve();
+    lanes.set(
+      row.source,
+      previous.then(async () => {
+        try {
+          if (!stopped) await serve(row);
+        } catch (e) {
+          // The claim expires, so the row is retried while still wanted.
+          err(`request ${row.id} failed: ${errText(e)}`);
+        } finally {
+          held.delete(row.id);
+        }
+      }),
+    );
+  }
+
+  /**
+   * One claiming loop at a time; a wake-up during it makes it look again. It
+   * never waits for the lanes, so a new row is claimed while lookups run.
+   */
   async function drain(): Promise<void> {
     if (draining) {
       again = true;
@@ -178,12 +205,7 @@ export function runWorker(deps: WorkerDeps): Promise<void> {
         while (!stopped) {
           const row = await claim();
           if (!row) break;
-          try {
-            await serve(row);
-          } catch (e) {
-            // The claim expires, so the row is retried while still wanted.
-            err(`request ${row.id} failed: ${errText(e)}`);
-          }
+          enqueue(row);
         }
       } while (again && !stopped);
     } catch (e) {
