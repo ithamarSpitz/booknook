@@ -26,7 +26,6 @@ verification:
   - npm run check:functions
   - npm run test:functions
   - npm run check:contract
-  - npm run test:db
   - python3 /home/ubuntu/operator/s55-check-diff.py
 ---
 
@@ -168,10 +167,10 @@ The shared steps stay as they are: auth, `simania_id` validation, the edition lo
     - admission is never called;
   - no `source` behaves exactly as before (one representative assertion).
 
-`npm run test:db` resets the shared local stack. That's allowed for this task only.
+Don't run `npm run test:db` or `supabase test db`. The shared stack isn't reachable from the worker; the planner runs the DB tests post-merge.
 
 # Acceptance criteria
 
 1. As above. All verification passes, and the HARD RULE check exits 0.
 2. A request with no `source` behaves exactly as before; every existing test is unchanged and passing.
-3. **Post-merge, by the planner:** both sources are proven against the real services from the local stack.
+3. **Post-merge, by the planner:** `supabase migration up --local` and `supabase test db` (including `22_store_sources.sql`) pass; both sources are proven against the real services from the local stack.
