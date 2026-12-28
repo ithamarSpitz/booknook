@@ -2439,3 +2439,10 @@ sprints:
         file: tasks/sprint-109-line2-polish/01-css-polish.md
         stage: 1
         depends_on: []
+  S110-honest-empty:
+    name: Honest empty state - no checkable places in range / lookup failed / book not checkable vs checked-not-found
+    tasks:
+      S110-T1:
+        file: tasks/sprint-110-honest-empty/01-honest-empty.md
+        stage: 1
+        depends_on: []
