@@ -11,8 +11,10 @@ import { getLocation } from "./location.js";
 import { createWhereToGet } from "./where-to-get.js";
 import { FUNCTIONS } from "./contract.js";
 import {
+  BOOKSEFER_POINTS,
   GOLDMUND_POINTS,
   HAIFA_LIBRARY_POINTS,
+  SIMANIA_STORE_POINTS,
   TIRAT_LIBRARY_POINTS,
 } from "./stock-coverage.js";
 
@@ -65,6 +67,16 @@ export function createCard(overlay, deps) {
           name: FUNCTIONS.WHERE_TO_GET,
           body: { source: "tirat-library" },
           points: TIRAT_LIBRARY_POINTS,
+        },
+        {
+          name: FUNCTIONS.WHERE_TO_GET,
+          body: { source: "simania-stores" },
+          points: SIMANIA_STORE_POINTS,
+        },
+        {
+          name: FUNCTIONS.WHERE_TO_GET,
+          body: { source: "booksefer" },
+          points: BOOKSEFER_POINTS,
         },
       ],
     })
