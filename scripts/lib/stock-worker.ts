@@ -10,6 +10,7 @@ import {
   type CatalogLookup,
   lookupCatalog,
 } from "../../supabase/functions/_shared/haifa-catalog.ts";
+import { lookupSimaniaStores } from "../../supabase/functions/_shared/simania-stores.ts";
 
 export const TOPIC = "realtime:stock-requests";
 const HEARTBEAT_MS = 25_000;
@@ -55,10 +56,12 @@ export interface SocketLike {
   close(): void;
 }
 
+export type StockSource = CatalogKey | "simania-stores";
+
 export interface StockRequest {
   id: number;
   key: string;
-  source: CatalogKey;
+  source: StockSource;
   simania_id: number;
   title: string;
   author: string | null;
@@ -75,6 +78,10 @@ export interface WorkerDeps {
     book: { title: string; author: string | null },
     fetcher: typeof fetch,
   ) => Promise<CatalogLookup>;
+  lookupStores?: (
+    simaniaId: number,
+    fetcher: typeof fetch,
+  ) => Promise<CatalogLookup>;
   now?: () => number;
   out: (line: string) => void;
   err: (line: string) => void;
@@ -87,6 +94,7 @@ export interface WorkerDeps {
 export function runWorker(deps: WorkerDeps): Promise<void> {
   const { key, out, err, setTimer, clearTimer, signal } = deps;
   const lookup = deps.lookup ?? lookupCatalog;
+  const lookupStores = deps.lookupStores ?? lookupSimaniaStores;
   const now = deps.now ?? Date.now;
   const base = deps.url.replace(/\/+$/, "");
   const socketUrl = realtimeUrl(base, key);
@@ -102,8 +110,8 @@ export function runWorker(deps: WorkerDeps): Promise<void> {
   let stopped = false;
   let draining = false;
   let again = false;
-  /** One lane per catalog: the end of its first-in, first-out chain. */
-  const lanes = new Map<CatalogKey, Promise<void>>();
+  /** One lane per source: the end of its first-in, first-out chain. */
+  const lanes = new Map<StockSource, Promise<void>>();
   /** Ids queued or running, so a reclaimed row is not looked up twice. */
   const held = new Set<number>();
 
@@ -143,11 +151,13 @@ export function runWorker(deps: WorkerDeps): Promise<void> {
     const started = now();
     let found: CatalogLookup;
     try {
-      found = await lookup(
-        row.source,
-        { title: row.title, author: row.author },
-        deps.fetch,
-      );
+      found = row.source === "simania-stores"
+        ? await lookupStores(row.simania_id, deps.fetch)
+        : await lookup(
+          row.source,
+          { title: row.title, author: row.author },
+          deps.fetch,
+        );
     } catch {
       found = { status: "unknown", places: [] };
     }
