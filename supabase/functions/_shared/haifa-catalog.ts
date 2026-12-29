@@ -1,3 +1,4 @@
+import { matchTitle } from "./catalog.ts";
 import { authorKey, bookTitleForSearch, normTitle } from "./stock.ts";
 import type { StockPlace } from "./types.ts";
 
@@ -283,9 +284,40 @@ function authorText(argument: string): string {
   return decodeEntities(text).replace(/\\(.)/g, "$1").trim();
 }
 
+// A `<tr` whose class contains srcRes. It may pass over markup and stray quotes
+// in earlier attributes, but never into a cell or another row.
+const CLASSIFIED_ROW =
+  /<tr\b(?:(?!<\/?(?:tr|td|th|table)\b)[\s\S])*?\bclass\s*=\s*(?:"[^"<>]*srcRes|'[^'<>]*srcRes|srcRes)/gi;
+
+/** Where the table holding the row at `start` ends, past any nested tables. */
+function resultsEnd(html: string, start: number): number {
+  const tables = /<table\b|<\/table\s*>/gi;
+  tables.lastIndex = start;
+  let depth = 0;
+  for (let tag = tables.exec(html); tag; tag = tables.exec(html)) {
+    if (tag[0][1] !== "/") depth++;
+    else if (depth-- === 0) return tag.index;
+  }
+  return html.length;
+}
+
+/**
+ * Classified rows are cut at the raw row starts, so a broken attribute cannot
+ * merge two of them.
+ */
+function classifiedRows(html: string): string[] {
+  const text = html.replace(/<!--[\s\S]*?-->/g, "");
+  const starts = [...text.matchAll(CLASSIFIED_ROW)].map((match) => match.index);
+  return starts.map((start, index) =>
+    text.slice(start, starts[index + 1] ?? resultsEnd(text, start))
+  );
+}
+
 /** Track complete row boundaries, including Tirat's nested author tables. */
 function resultRows(html: string): string[] {
-  type Row = { start: number; end: number; classified: boolean; depth: number };
+  const classified = classifiedRows(html);
+  if (classified.length) return classified;
+  type Row = { start: number; end: number; depth: number };
   const rows: Row[] = [];
   const stack: Row[] = [];
   let tableDepth = 0;
@@ -303,12 +335,7 @@ function resultRows(html: string): string[] {
       tableDepth = Math.max(0, tableDepth - 1);
     } else if (/^<tr\b/i.test(tag[0])) {
       if (stack.at(-1)?.depth === tableDepth) stack.pop()!.end = tag.index;
-      const row = {
-        depth: tableDepth,
-        start: tag.index,
-        end: html.length,
-        classified: /\bclass\s*=\s*["']srcRes/i.test(tag[0]),
-      };
+      const row = { depth: tableDepth, start: tag.index, end: html.length };
       rows.push(row);
       stack.push(row);
     } else if (/^<\/tr\s*>/i.test(tag[0])) {
@@ -316,15 +343,6 @@ function resultRows(html: string): string[] {
         stack.pop()!.end = tag.index + tag[0].length;
       }
     }
-  }
-  const classified = rows.filter((row) => row.classified);
-  if (classified.length) {
-    return classified.map((row, index) =>
-      html.slice(
-        row.start,
-        Math.min(row.end, classified[index + 1]?.start ?? html.length),
-      )
-    );
   }
   // The nearest enclosing row of an item's first link is its own result row.
   // Keeping that entire row includes authors printed before the title link.
@@ -410,45 +428,130 @@ export function parseItemBranches(html: string): ItemBranch[] {
   return blocks;
 }
 
+// Stacks, reference, reserved, lost, withdrawn and reading-room shelves.
+const NOT_BORROWABLE =
+  /מחסן|עיון|שמור|(?<![א-ת])אבד(?![א-ת])|יצא מהמלאי|חדר קריאה|^(?:ח["״]ק|חק)(?:\s|$)/;
+
 /** Copies on the open shelf that no other reader is waiting for. */
 export function availableCopies(block: ItemBranch): number {
   const offShelf = block.sections
-    .filter((section) => /מחסן|עיון|שמור/.test(section.name))
+    .filter((section) => NOT_BORROWABLE.test(section.name))
     .reduce((sum, section) => sum + section.copies, 0);
-  return block.notLoaned - offShelf - block.holds;
+  return Math.max(0, block.notLoaned - offShelf - block.holds);
 }
 
 type Book = { title: string; author: string | null };
 
-/** Hebrew spelling varies in ו and י, so both sides are compared without them. */
+const PART_LABEL = new RegExp(
+  "\\s[-–]\\s+(?:כרך|כרכים|\\d+\\s+כרכים|ספר\\s+" +
+    "(?:ראשון|שני|שלישי|רביעי|חמישי|שישי|ששי|שביעי|שמיני|תשיעי|עשירי|[א-ת]['׳]?))" +
+    "(?![א-ת]).*$",
+);
+const LETTER_RANGE = /\s*\(\s*[א-י]['׳]?\s*[-–]\s*[א-י]['׳]?\s*\)$/;
+const SUBTITLE = /^(.*\S)\s+[-–]\s+(?!.*\s[-–]\s).*$/;
+
+/** The title without edition, volume and subtitle labels. */
+export function coreTitle(title: string): string {
+  let result = matchTitle(title);
+  for (;;) {
+    const next = matchTitle(
+      result.replace(PART_LABEL, "").replace(LETTER_RANGE, ""),
+    );
+    if (next === result || !next) break;
+    result = next;
+  }
+  result = matchTitle(result.replace(SUBTITLE, "$1"));
+  return result || title.trim();
+}
+
+const VOLUME = "(\\d{1,3}|[א-י])['׳]?(?![א-ת\\d\"״])";
+const VOLUME_PATTERNS = [
+  new RegExp(
+    `(?<![א-ת])(?:כרך|כרכים)\\s+${VOLUME}(?:\\s*[-–]\\s*${VOLUME})?`,
+    "g",
+  ),
+  /\(\s*([א-י])['׳]?\s*[-–]\s*([א-י])['׳]?\s*\)/g,
+];
+
+function volumeNumber(text: string): number {
+  return /\d/.test(text) ? Number(text) : "אבגדהוזחטי".indexOf(text) + 1;
+}
+
+/** The volume numbers a title names. A count of volumes names none. */
+export function volumes(title: string): Set<number> {
+  const found = new Set<number>();
+  for (const pattern of VOLUME_PATTERNS) {
+    for (const [, first, last = first] of title.matchAll(pattern)) {
+      const ends = [volumeNumber(first), volumeNumber(last)];
+      for (let n = Math.min(...ends); n <= Math.max(...ends); n++) found.add(n);
+    }
+  }
+  return found;
+}
+
+/** Spellings vary in vowel letters and geresh, so words are compared without them. */
 function skeleton(word: string): string {
-  return word.replace(/[וי]/g, "");
+  return word.replace(/[\u0591-\u05c7אהוי׳'"]/g, "");
+}
+
+/** At most one letter added, dropped or replaced. */
+function oneEditApart(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let start = 0;
+  while (start < a.length && a[start] === b[start]) start++;
+  const skipA = a.length >= b.length ? 1 : 0;
+  const skipB = b.length >= a.length ? 1 : 0;
+  return a.slice(start + skipA) === b.slice(start + skipB);
+}
+
+function sameSurname(word: string, key: string): boolean {
+  const a = skeleton(word);
+  const b = skeleton(key);
+  if (!a || !b) return word === key;
+  return a === b || (a.length >= 4 && b.length >= 4 && oneEditApart(a, b));
+}
+
+/** The surname, and that of every alternative spelling given in parentheses. */
+function surnameKeys(author: string): string[] {
+  const alternatives = [...author.matchAll(/\(([^)]*)\)/g)].map((m) => m[1]);
+  return [author, ...alternatives].map((name) => authorKey(name))
+    .filter(Boolean);
+}
+
+function titleKey(title: string): string {
+  return normTitle(bookTitleForSearch(coreTitle(title)));
 }
 
 export function matchesCatalogItem(
   row: { title: string; author: string },
   book: Book,
 ): boolean {
-  const title = normTitle(bookTitleForSearch(book.title));
-  if (!title || normTitle(bookTitleForSearch(row.title)) !== title) {
+  const title = titleKey(book.title);
+  if (!title || titleKey(row.title) !== title) return false;
+  const wanted = volumes(book.title);
+  const offered = volumes(row.title);
+  if (wanted.size && offered.size && ![...wanted].some((n) => offered.has(n))) {
     return false;
   }
   if (!book.author?.trim()) return true;
-  const key = skeleton(authorKey(book.author));
-  if (!key) return false;
+  const keys = surnameKeys(book.author);
   return normTitle(row.author).split(" ").some((word) =>
-    skeleton(word) === key
+    keys.some((key) => sameSurname(word, key))
   );
 }
 
 const USER_AGENT =
   "BookNook/1.0 (personal reading app; on-demand availability lookup)";
 const SEARCH_PATH = "/BuildaGate8library/general2/company_search_tree.php";
-const MAX_ITEMS = 3;
+const HAIFA_PAGE_PATH = "/BuildaGate8library/general/srchResCtlg_jqry.php";
+const MAX_ITEMS = 25;
+const MAX_ROWS = 200;
 
 export type CatalogLookup = {
   status: "ok" | "unknown";
   places: StockPlace[];
+  /** Headings with available copies that are not a known branch. */
+  unmapped?: string[];
 };
 
 export type LookupOptions = {
@@ -469,7 +572,7 @@ function searchForm(catalog: Catalog, title: string): FormData {
     searchNum: "2",
     ourChoiceSel_Card1: "-1",
     SearchFildType_1: "DataCardName~DataCardField_1",
-    FreeText_1: bookTitleForSearch(title)
+    FreeText_1: bookTitleForSearch(coreTitle(title))
       .replace(/[,;"']/g, "")
       .replace(/\s+/g, " ")
       .trim(),
@@ -480,13 +583,50 @@ function searchForm(catalog: Catalog, title: string): FormData {
   return form;
 }
 
+/** The result count a search page announces, or 0 when it announces none. */
+function resultTotal(html: string): number {
+  const found = html.match(/נמצאו(?:\s|&nbsp;|<[^>]*>)*(\d+)/);
+  return Number(found?.[1] ?? 0);
+}
+
+function inputValue(html: string, name: string): string | undefined {
+  const tag = html.match(
+    new RegExp(
+      `<input\\b[^>]*\\bname\\s*=\\s*["']?${name}(?![\\w])[^>]*>`,
+      "i",
+    ),
+  )?.[0];
+  const value = tag?.match(/\bvalue\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+  return value ? value[1] ?? value[2] ?? value[3] : undefined;
+}
+
+function pageRows(html: string): SearchRow[] {
+  const rows = parseSearchResults(html);
+  // Items listed in a layout we cannot read are not the same as no items.
+  if (!rows.length && /date_card_popup\('\d+',\s*'Card1'/i.test(html)) {
+    throw new Error("catalog results not readable");
+  }
+  return rows;
+}
+
+/** Tirat's pager arguments by row offset; the first page is already read. */
+function pagerArguments(html: string): Array<[number, string]> {
+  return [...html.matchAll(/MovPageString\('([^']*)'\)/g)]
+    .map(([, argument]) => decodeEntities(argument))
+    .map((argument): [number, string] => [
+      Number(argument.split("~", 1)[0]),
+      argument,
+    ])
+    .filter(([offset]) => offset > 0);
+}
+
 export async function lookupCatalog(
   key: CatalogKey,
   book: Book,
   fetcher: typeof fetch,
   {
-    timeoutMs = 12000,
-    pauseMs = 1000,
+    timeoutMs = 15000,
+    pauseMs = 250,
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   }: LookupOptions = {},
 ): Promise<CatalogLookup> {
@@ -496,7 +636,7 @@ export async function lookupCatalog(
   let cookie = "";
   let sent = 0;
 
-  async function request(path: string, body?: FormData) {
+  async function request(path: string, body?: FormData | URLSearchParams) {
     if (sent++ > 0) await sleep(pauseMs);
     // Nothing more is sent once the budget has run out.
     controller.signal.throwIfAborted();
@@ -513,6 +653,62 @@ export async function lookupCatalog(
       throw new Error(`catalog status ${response.status}`);
     }
     return { headers: response.headers, html: await response.text() };
+  }
+
+  /** Every result row, following the catalog's paging when the first page is partial. */
+  async function allRows(html: string, title: string): Promise<SearchRow[]> {
+    const rows = new Map<string, SearchRow>();
+    const add = (page: string) => {
+      for (const row of pageRows(page)) {
+        if (rows.size < MAX_ROWS && !rows.has(row.item)) {
+          rows.set(row.item, row);
+        }
+      }
+    };
+    add(html);
+    const total = resultTotal(html);
+    if (rows.size >= total) return [...rows.values()];
+    const wanted = Math.min(total, MAX_ROWS);
+
+    if (key === "haifa-libraries") {
+      const searchNum = html.match(/search_num\s*:\s*['"]?(\d+)/)?.[1];
+      if (searchNum && rows.size < wanted) {
+        const page = await request(
+          HAIFA_PAGE_PATH,
+          new URLSearchParams({
+            gpByPageNum: "0",
+            ThisCard: "Card1",
+            numOfResultsInPage: String(MAX_ROWS),
+            srchResCtlgOrderBy: inputValue(html, "srchResCtlgOrderBy") ??
+              "DataCardName",
+            srchResCtlgOrderByAD: inputValue(html, "srchResCtlgOrderByAD") ??
+              "Asc",
+            search_num: searchNum,
+          }),
+        );
+        add(page.html);
+      }
+    } else {
+      // Later pages may link further ones, so the queue grows as they are read.
+      const queue = new Map(pagerArguments(html));
+      const done = new Set<number>();
+      while (rows.size < wanted) {
+        const offset = [...queue.keys()].filter((n) => !done.has(n))
+          .sort((a, b) => a - b)[0];
+        if (offset === undefined) break;
+        done.add(offset);
+        const page = await request(
+          `${SEARCH_PATH}?PageString=${encodeURIComponent(queue.get(offset)!)}`,
+          searchForm(catalog, title),
+        );
+        add(page.html);
+        for (const [next, argument] of pagerArguments(page.html)) {
+          if (!queue.has(next)) queue.set(next, argument);
+        }
+      }
+    }
+    if (rows.size < wanted) throw new Error("catalog results incomplete");
+    return [...rows.values()];
   }
 
   async function run(): Promise<CatalogLookup> {
@@ -532,16 +728,15 @@ export async function lookupCatalog(
       )
     ) throw new Error("catalog search page not recognised");
 
-    const rows = parseSearchResults(html);
-    // Items listed in a layout we cannot read are not the same as no items.
-    if (!rows.length && /date_card_popup\('\d+',\s*'Card1'/i.test(html)) {
-      throw new Error("catalog results not readable");
+    const items = (await allRows(html, book.title))
+      .filter((row) => matchesCatalogItem(row, book));
+    if (items.length > MAX_ITEMS) {
+      throw new Error("catalog has too many matching records");
     }
-    const items = rows
-      .filter((row) => matchesCatalogItem(row, book))
-      .slice(0, MAX_ITEMS);
+    const known = BRANCHES[key].map((branch) => branchKey(branch.catalogName));
     const inStock = new Set<string>();
     for (const { item } of items) {
+      if (known.every((name) => inStock.has(name))) break;
       const page = await request(
         `/BuildaGate8library/general/itmInfSqr.php?itmNum=${item}&itmType=Card1&libCat=-1&clsIcn=on&borderAddedToStyle=`,
       );
@@ -549,11 +744,14 @@ export async function lookupCatalog(
         if (availableCopies(block) > 0) inStock.add(branchKey(block.heading));
       }
     }
+    const unmapped = [...inStock].filter((name) => !known.includes(name))
+      .sort();
     return {
       status: "ok",
       places: BRANCHES[key]
         .filter((branch) => inStock.has(branchKey(branch.catalogName)))
         .map(({ catalogName: _, ...place }) => place),
+      ...(unmapped.length ? { unmapped } : {}),
     };
   }
 
