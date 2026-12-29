@@ -1240,3 +1240,46 @@ Deno.test("where-to-get serves a booksefer cache hit without admission or lookup
   assertEquals(value.admissionCalls, 0);
   assertEquals(lookups, 0);
 });
+
+function cachedOk(key: string, ageMs: number): CacheRow {
+  return {
+    key,
+    status: "ok",
+    places: [],
+    fetched_at: new Date(currentTime - ageMs).toISOString(),
+  };
+}
+
+Deno.test("where-to-get keeps a library ok answer for one hour", async () => {
+  currentTime = Date.parse("2026-12-28T18:00:00Z");
+  for (
+    const [source, key] of [
+      ["haifa-libraries", "haifa:101"],
+      ["tirat-library", "tirat:101"],
+    ]
+  ) {
+    const stale = state();
+    stale.cache.set(key, cachedOk(key, 2 * 60 * 60 * 1000));
+    const queued = await queuedHandler(stale)(request(101, source));
+    assertEquals((await queued.json()).status, "pending");
+    assertEquals(stale.requests.map((row) => row.key), [key]);
+
+    const fresh = state();
+    fresh.cache.set(key, cachedOk(key, 30 * 60 * 1000));
+    const served = await queuedHandler(fresh)(request(101, source));
+    assertEquals((await served.json()).status, "ok");
+    assertEquals(fresh.requests.length, 0);
+  }
+});
+
+Deno.test("where-to-get still serves a two hour old simania-stores answer", async () => {
+  currentTime = Date.parse("2026-12-28T18:00:00Z");
+  const value = state();
+  value.cache.set(
+    "simstores:101",
+    cachedOk("simstores:101", 2 * 60 * 60 * 1000),
+  );
+  const response = await queuedHandler(value)(request(101, "simania-stores"));
+  assertEquals((await response.json()).status, "ok");
+  assertEquals(value.requests.length, 0);
+});

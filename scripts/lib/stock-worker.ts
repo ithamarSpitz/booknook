@@ -177,6 +177,14 @@ export function runWorker(deps: WorkerDeps): Promise<void> {
         now() - started
       }`,
     );
+    // A catalog branch missing from BRANCHES; logged only, never cached.
+    if (found.unmapped?.length) {
+      err(
+        `${row.source} simania_id=${row.simania_id} unmapped=${found.unmapped.length} ${
+          safe(found.unmapped.join(" | "))
+        }`,
+      );
+    }
   }
 
   /** Puts a claimed row at the back of its catalog's lane. */

@@ -94,7 +94,8 @@ cd ~/projects/booknook && git pull --ff-only && systemctl --user restart stock-w
    ```
 
 4. The log has one line per request: time, source, `simania_id`, status, number
-   of places and milliseconds. A cached answer (6 hours) makes no request.
+   of places and milliseconds. A cached answer (1 hour for the libraries, 6 hours
+   for `simania-stores`) makes no request.
 
 ## 7. Migration
 
@@ -136,3 +137,20 @@ and the cache live in Supabase.
 With the worker down or slow, the card shows "לא הצלחנו לבדוק כרגע" for Haifa,
 Tirat, and `simania-stores` only. The card is not blocked and the other sources
 still render. Requests older than 2 minutes are not looked up later.
+
+## 11. Accuracy
+
+- Lookups read all result pages and up to 25 matching records.
+- Copies in these sections are not counted as available:
+  - storage, reference and reserved shelf sections;
+  - reading room;
+  - lost;
+  - withdrawn.
+- Display (`תצוגה`) copies are lendable: a display-only copy was observed on
+  loan.
+- Library results are cached for 1 hour.
+- Watch the worker log for `unmapped=`: it means a catalog branch is missing from
+  `BRANCHES` (`supabase/functions/_shared/haifa-catalog.ts`). The line is
+  `<source> simania_id=<id> unmapped=<n> <headings>`.
+- Only 15 Haifa branch headings appear in the catalog. The other city libraries
+  are not catalogued there.

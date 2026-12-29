@@ -11,6 +11,7 @@ import {
   noneCheckableText,
   notCheckedNowText,
   onlineLinks,
+  PENDING_DELAYS_MS,
   searchAuthor,
   searchTitle,
   sortByDistance,
@@ -394,6 +395,35 @@ describe("where-to-get", () => {
     assert.equal(
       list.querySelector(".where-empty").textContent,
       `↑${notCheckedNowText()}, או לראות אצל אילו מוכרים יש את הספר.`,
+    );
+  });
+
+  it("retries a source that stays pending six times over the default schedule", async (context) => {
+    assert.deepEqual([...PENDING_DELAYS_MS], [1500, 2500, 3500, 4500, 5000, 5000]);
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+    const { section, list } = fixture();
+    let calls = 0;
+    controller(section, async () => {
+      calls += 1;
+      return pending();
+    }).show(book());
+
+    context.mock.timers.tick(0);
+    await flush();
+    assert.equal(calls, 1);
+
+    for (const [index, delayMs] of PENDING_DELAYS_MS.entries()) {
+      assert.equal(list.querySelector(".where-empty"), null);
+      context.mock.timers.tick(delayMs);
+      await flush();
+      assert.equal(calls, index + 2);
+    }
+
+    assert.equal(calls, 7);
+    assert.equal(
+      list.querySelector(".where-empty").textContent,
+      `↑${notCheckedNowText()}${sellersSuffix}`,
     );
   });
 

@@ -31,6 +31,7 @@ const INSTITUTION = "972SZA_INST";
 const VIEW = "972SZA_INST:972SZA";
 const USER_AGENT = STOCK_USER_AGENT;
 const OK_TTL_MS = 6 * 60 * 60 * 1000;
+const LIBRARY_OK_TTL_MS = 60 * 60 * 1000;
 const EVRIT_OK_TTL_MS = 24 * 60 * 60 * 1000;
 const UNKNOWN_TTL_MS = 10 * 60 * 1000;
 const CATALOG_TTL_MS = 24 * 60 * 60 * 1000;
@@ -365,7 +366,8 @@ async function queuedLookup(
       | null;
     if (cached && Array.isArray(cached.places)) {
       const age = timestamp - new Date(cached.fetched_at).getTime();
-      if (age < (cached.status === "ok" ? OK_TTL_MS : UNKNOWN_TTL_MS)) {
+      const okTtl = source === "simania-stores" ? OK_TTL_MS : LIBRARY_OK_TTL_MS;
+      if (age < (cached.status === "ok" ? okTtl : UNKNOWN_TTL_MS)) {
         return result(cached.status, cached.places, source);
       }
     }
