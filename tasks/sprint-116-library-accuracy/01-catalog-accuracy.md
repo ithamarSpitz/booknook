@@ -130,9 +130,8 @@ After the first search page, read the total from `נמצאו <N>`. If fewer rows
 
 ### H. Unmapped branches
 
-- `CatalogLookup` gains `unmapped: string[]`: the `branchKey`s of headings with available copies that match no `BRANCHES[key]` entry, sorted and de-duplicated.
-- They are not places. Return `[]` when there are none, including on `unknown`.
-- Existing equality assertions on `{ status, places }` results must keep passing. If one fails because of the new field, STOP and report; don't change the test.
+- `CatalogLookup` gains an optional `unmapped?: string[]`: the `branchKey`s of headings with available copies that match no `BRANCHES[key]` entry, sorted and de-duplicated. They are not places.
+- The field is present only when non-empty. When there are none, and always on `unknown`, the key is absent, so the existing exact `{ status, places }` assertions keep passing unchanged.
 
 ## Tests (add to `tests/functions/haifa-catalog.test.ts`; made-up titles and surnames only)
 
@@ -171,7 +170,7 @@ After the first search page, read the total from `נמצאו <N>`. If fewer rows
     - `אבד:1`, `העותק יצא מהמלאי:1`, `חדר קריאה:1` and `ח"ק <words>:1` blocks each give 0;
     - `תצוגה:1` gives 1;
     - a block with `השאלה:1` and `אבד:1` and notLoaned 2 gives 1.
-11. **Unmapped:** a heading with free copies that matches no branch appears in `unmapped` and not in `places`. A heading with no free copies does not appear in `unmapped`.
+11. **Unmapped:** a heading with free copies that matches no branch appears in `unmapped` and not in `places`. A heading with no free copies does not appear, and with nothing unmapped the result has no `unmapped` key.
 
 Every existing test stays green, except the one cap test named above.
 

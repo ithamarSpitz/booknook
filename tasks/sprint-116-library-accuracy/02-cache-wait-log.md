@@ -69,7 +69,7 @@ If a test outside `allowed_paths` fails, STOP and report.
 
 - When a lookup result carries a non-empty `unmapped` array, `serve` writes one extra `err` line: `<source> simania_id=<id> unmapped=<n> <headings joined by " | ">`.
 - The cache row and its `places` are unchanged. `unmapped` is never written to `stock_cache`.
-- The worker's `CatalogLookup` type must accept the new field from S116-T1.
+- The worker's `CatalogLookup` type must accept the optional `unmapped` field from S116-T1 (present only when non-empty). S116-T2 runs after S116-T1 has merged (stage 2).
 
 ### 4. `docs/stock-worker.md`
 
@@ -94,7 +94,7 @@ Add a short "Accuracy" section covering:
 2. `stock-worker.test.ts`:
    - a stubbed lookup returning `unmapped: ["סניף בדוי"]` produces exactly one `err` line containing `unmapped=1` and the heading;
    - the cache body written has no `unmapped` key;
-   - with `unmapped: []`, no extra line.
+   - with no `unmapped` key, or `unmapped: []`, no extra line.
 3. `tests/web/where-to-get.test.mjs`:
    - `PENDING_DELAYS_MS` equals the new array;
    - a source that stays `pending` is retried 6 times before settling.
