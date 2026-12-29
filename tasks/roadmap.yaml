@@ -2505,3 +2505,14 @@ sprints:
         file: tasks/sprint-115-booksefer-edition/01-edition-title.md
         stage: 1
         depends_on: []
+  S116-library-accuracy:
+    name: Haifa/Tirat library availability matches the live catalogs (core title, author variants, all pages and records, parser fix, shelf rules, 1h cache)
+    tasks:
+      S116-T1:
+        file: tasks/sprint-116-library-accuracy/01-catalog-accuracy.md
+        stage: 1
+        depends_on: []
+      S116-T2:
+        file: tasks/sprint-116-library-accuracy/02-cache-wait-log.md
+        stage: 2
+        depends_on: [S116-T1]
