@@ -498,3 +498,51 @@ Deno.test("stock worker caches unknown when store lookup throws", async () => {
   assertEquals(doneIds(worker.calls), ["eq.1"]);
   await worker.stop();
 });
+
+Deno.test("stock worker logs unmapped headings once and never caches them", async () => {
+  const errors: string[] = [];
+  const worker = harness({
+    lookup: async () => ({
+      status: "ok",
+      places: [],
+      unmapped: ["סניף בדוי"],
+    }),
+    err: (line) => errors.push(line),
+  });
+  await settle();
+  worker.queue.push(row(1));
+  worker.sockets[0].insert();
+  await settle();
+
+  assertEquals(errors, [
+    "haifa-libraries simania_id=101 unmapped=1 סניף בדוי",
+  ]);
+  const cacheWrite = worker.calls.find((call) =>
+    call.url.pathname.endsWith("/stock_cache")
+  );
+  assertEquals(cacheWrite?.body, {
+    key: "haifa:101",
+    status: "ok",
+    places: [],
+    fetched_at: new Date(NOW).toISOString(),
+  });
+  await worker.stop();
+});
+
+Deno.test("stock worker writes no extra line without unmapped headings", async () => {
+  for (const extra of [{}, { unmapped: [] }]) {
+    const errors: string[] = [];
+    const worker = harness({
+      lookup: async () => ({ status: "ok", places: [], ...extra }),
+      err: (line) => errors.push(line),
+    });
+    await settle();
+    worker.queue.push(row(1));
+    worker.sockets[0].insert();
+    await settle();
+
+    assertEquals(doneIds(worker.calls), ["eq.1"]);
+    assertEquals(errors, []);
+    await worker.stop();
+  }
+});

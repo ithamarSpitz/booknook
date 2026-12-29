@@ -6,7 +6,7 @@ const CACHE_MS = 10 * 60 * 1000;
 const EVRIT_PRODUCT = /^https:\/\/(www\.)?e-vrit\.co\.il\/product\/\d+(\/|$)/;
 
 export const EVRIT_HOME = "https://www.e-vrit.co.il/";
-export const PENDING_DELAYS_MS = Object.freeze([1500, 2500, 3500, 4500]);
+export const PENDING_DELAYS_MS = Object.freeze([1500, 2500, 3500, 4500, 5000, 5000]);
 
 export function emptyText(radius) {
   return `לא נמצא במלאי במרחק ${radius} ק״מ ממך. אפשר להשיג אותו דרך הכפתורים באינטרנט למעלה`;
